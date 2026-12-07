@@ -156,7 +156,7 @@ router.get('/farmers', authenticate, authorize('admin', 'agent'), validatePagina
 // POST /api/users/farmers
 router.post('/farmers', authenticate, authorize('admin', 'agent'), validateFarmerProfile, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const {
-    full_name, email, age, phone, gender, marital_status, education_level,
+    full_name, email, age, phone, gender, marital_status, education_level, id_number,
     province, district, sector, cell, village,
     farm_province, farm_district, farm_sector, farm_cell, farm_village,
     farm_age, planted, avocado_type, mixed_percentage, farm_size, tree_count, upi_number, assistance,
@@ -183,7 +183,7 @@ router.post('/farmers', authenticate, authorize('admin', 'agent'), validateFarme
     });
 
     const farmerFields = {
-      age, gender, marital_status, education_level,
+      age, gender, marital_status, education_level, id_number,
       province, district, sector, cell, village,
       farm_age, planted, avocado_type, mixed_percentage, farm_size, tree_count, upi_number, assistance,
       farm_province, farm_district, farm_sector, farm_cell, farm_village,
