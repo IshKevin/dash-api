@@ -13,6 +13,7 @@ import { env } from './config/environment';
 import { ensureBucketReady, checkStorageHealth } from './config/storage';
 import { prisma } from './lib/prisma';
 import { startEscalationJob } from './jobs/escalationJob';
+import { startEngineEventsJob } from './jobs/engineEventsJob';
 import { resumeInterruptedImports } from './services/farmerImport';
 import logger from './config/logger';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
@@ -66,6 +67,7 @@ import mapRoutes from './routes/map';
 import facilitiesRoutes from './routes/facilities';
 import opportunitiesRoutes from './routes/opportunities';
 import membershipRoutes from './routes/membership';
+import iotRoutes from './routes/iot';
 
 dotenv.config();
 
@@ -226,6 +228,7 @@ app.use('/api/facilities', facilitiesRoutes);
 app.use('/api/opportunities', opportunitiesRoutes);
 app.use('/api/membership', membershipRoutes);
 app.use('/api/activation', activationRoutes);
+app.use('/api/iot', iotRoutes);
 
 // Root endpoint
 app.get('/', (_req: Request, res: Response) => {
@@ -267,6 +270,8 @@ const startServer = async (): Promise<void> => {
     }
 
     startEscalationJob();
+    // Alerts raised by the data engine (sensor offline, low battery, ...) -> notifications.
+    startEngineEventsJob();
     // Farmer imports that were running when the server last stopped carry on.
     resumeInterruptedImports().catch((e) => logger.error(`Could not resume imports: ${e?.message}`));
 

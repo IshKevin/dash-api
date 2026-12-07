@@ -174,6 +174,8 @@ enum RelatedEntityType {
   service_request
   product
   system
+  iot_device
+  iot_gateway
 }
 
 enum StockHistoryReason {
@@ -599,6 +601,8 @@ model Farm {
   harvest_lots     HarvestLot[]
   surveys          FarmSurvey[]
   service_requests ServiceRequest[]
+  iot_gateways     IotGateway[]
+  iot_devices      IotDevice[]
 
   // Land parcel (Rwanda land registry). UPI = Unique Parcel Identifier,
   // e.g. 5/01/02/03/1234 (province/district/sector/cell/parcel).
@@ -1699,4 +1703,81 @@ model OpportunityInterest {
 
   @@unique([opportunity_id, farmer_id])
   @@index([farmer_id])
+}
+
+// ── Smart Farm IoT registry ────────────────────────────────────────────────
+// dash-api owns the registry (who may send data, for which farm). The data
+// engine (pwallet-engine) reads these two tables to authenticate gateways and
+// validate readings, and owns the "telemetry" and "processing" schemas where
+// readings, device state, jobs and events live. Table and column names are
+// snake_case because the engine queries them directly.
+
+enum IotGatewayStatus {
+  /// Registered, no public key yet: cannot send data.
+  pending
+  active
+  revoked
+}
+
+enum IotDeviceStatus {
+  /// Installed; readings are stored but flagged and never alert.
+  commissioning
+  active
+  revoked
+}
+
+model IotGateway {
+  id               String           @id @default(uuid())
+  serial           String           @unique
+  name             String
+  farm_id          String
+  farm             Farm             @relation(fields: [farm_id], references: [id])
+  /// Base64 of the 32-byte Ed25519 public key. The private key never leaves the gateway.
+  public_key       String?
+  status           IotGatewayStatus @default(pending)
+  firmware_version String?
+  notes            String?
+  revoked_at       DateTime?
+  revoked_by       String?
+  revoked_reason   String?
+  created_by       String
+  created_at       DateTime         @default(now())
+  updated_at       DateTime         @updatedAt
+  devices          IotDevice[]
+
+  @@index([farm_id, status])
+  @@map("iot_gateway")
+}
+
+model IotDevice {
+  id                      String          @id @default(uuid())
+  serial                  String          @unique
+  name                    String
+  /// soil_station | weather_station | other
+  device_type             String          @default("soil_station")
+  farm_id                 String
+  farm                    Farm            @relation(fields: [farm_id], references: [id])
+  gateway_id              String
+  gateway                 IotGateway      @relation(fields: [gateway_id], references: [id])
+  /// Meshtastic/LoRa node id the gateway hears, e.g. "!a1b2c3d4"
+  mesh_node_id            String?
+  status                  IotDeviceStatus @default(commissioning)
+  report_interval_seconds Int             @default(900)
+  /// Battery alert threshold; null = no battery alerts
+  low_battery_mv          Int?            @default(3300)
+  zone_label              String?
+  latitude                Float?
+  longitude               Float?
+  activated_at            DateTime?
+  activated_by            String?
+  revoked_at              DateTime?
+  revoked_by              String?
+  revoked_reason          String?
+  created_by              String
+  created_at              DateTime        @default(now())
+  updated_at              DateTime        @updatedAt
+
+  @@unique([gateway_id, mesh_node_id])
+  @@index([farm_id, status])
+  @@map("iot_device")
 }

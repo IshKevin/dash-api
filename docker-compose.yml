@@ -25,6 +25,9 @@
 #
 # The frontend (Dashboard-avocado) has its own compose file; both join the
 # "avocado-net" network so containers can reach the API as http://dash-api:5000.
+#
+# The data engine (pwallet-engine, ../engine) has its own compose file too; it
+# joins the "avocado-data" network to reach PostgreSQL. Start this stack first.
 
 name: avocado-backend
 
@@ -47,6 +50,10 @@ services:
     # could resolve to another stack's database on a shared network.
     networks:
       backend:
+        aliases: [avocado-backend-postgres]
+      # The data engine stack (../engine) reaches the database here. Only
+      # PostgreSQL joins this network; it publishes no host port.
+      avocado-data:
         aliases: [avocado-backend-postgres]
 
   seaweedfs:
@@ -150,6 +157,9 @@ networks:
   # Shared with the frontend stack; only the API joins it.
   avocado-net:
     name: avocado-net
+  # Shared with the data engine stack (pwallet-engine); only PostgreSQL joins it.
+  avocado-data:
+    name: avocado-data
 
 volumes:
   postgres_data:
