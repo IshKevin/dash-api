@@ -24,6 +24,7 @@ describe('Admin managing other users (in-process)', function () {
   });
 
   after(async () => {
+    await prisma.farm.deleteMany({ where: { farmer_id: { in: userIds } } });
     await prisma.agentProfile.deleteMany({ where: { user_id: { in: userIds } } });
     await prisma.farmerProfile.deleteMany({ where: { user_id: { in: userIds } } });
     await prisma.passwordResetToken.deleteMany({ where: { user_id: { in: userIds } } });
@@ -79,5 +80,15 @@ describe('Admin managing other users (in-process)', function () {
     expect((await request(app).post('/api/auth/login').send({ email: second.email, password: fresh })).status).to.equal(200);
     // Not for yourself, and not for non-admins.
     expect((await request(app).post(`/api/users/${admin.id}/reset-password`).set(auth(admin.token))).status).to.equal(400);
+  });
+
+  it('creating a farmer stores their national ID on the farmer profile', async () => {
+    const res = await request(app).post('/api/users/farmers').set(auth(admin.token)).send({
+      full_name: 'ID Farmer', email: `idfarmer-${uniq()}@example.com`, gender: 'Female', id_number: '1199080012345678',
+    });
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    userIds.push(res.body.data.id);
+    const profile = await prisma.farmerProfile.findUnique({ where: { user_id: res.body.data.id } });
+    expect(profile?.id_number).to.equal('1199080012345678');
   });
 });
