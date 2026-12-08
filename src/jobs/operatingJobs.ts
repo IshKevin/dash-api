@@ -17,15 +17,22 @@ function nextRunDate(current: Date, recurrence: string): Date | null {
   return next;
 }
 
-export async function runOperatingJobs(now = new Date()): Promise<{ expired_grants: number; scheduled_reports: number }> {
-  const legacyWorkers = await prisma.worker.findMany({
-    where: { national_id_encrypted: { not: null } }, select: { id: true, national_id_encrypted: true },
-  });
+async function encryptLegacyWorkerIds(): Promise<void> {
+  const legacyWorkers = await prisma.$queryRaw<Array<{ id: string; national_id_encrypted: string }>>`
+    SELECT id, national_id_encrypted
+      FROM "Worker"
+     WHERE national_id_encrypted IS NOT NULL
+       AND national_id_encrypted NOT LIKE 'v1:%'
+  `;
   for (const worker of legacyWorkers) {
-    if (worker.national_id_encrypted && !worker.national_id_encrypted.startsWith('v1:')) {
-      await prisma.worker.update({ where: { id: worker.id }, data: { national_id_encrypted: encryptSecret(worker.national_id_encrypted) } });
-    }
+    await prisma.worker.update({
+      where: { id: worker.id }, data: { national_id_encrypted: encryptSecret(worker.national_id_encrypted) },
+    });
   }
+  if (legacyWorkers.length) logger.info(`Encrypted ${legacyWorkers.length} legacy worker national ID value(s)`);
+}
+
+export async function runOperatingJobs(now = new Date()): Promise<{ expired_grants: number; scheduled_reports: number }> {
   const [roleGrants, institutionGrants, entitlements] = await Promise.all([
     prisma.roleGrant.updateMany({ where: { status: 'active', expires_at: { lte: now } }, data: { status: 'expired', revoked_at: now, revoke_reason: 'Grant expired' } }),
     prisma.institutionGrant.updateMany({ where: { status: 'active', expires_at: { lte: now } }, data: { status: 'expired', revoked_at: now, revoke_reason: 'Grant expired' } }),
@@ -61,7 +68,9 @@ export async function runOperatingJobs(now = new Date()): Promise<{ expired_gran
 let running = false;
 export function startOperatingJobs(everyMs = 60_000): NodeJS.Timeout {
   running = true;
-  runOperatingJobs().catch((error) => logger.error(`Initial operating jobs failed: ${error}`)).finally(() => { running = false; });
+  Promise.all([runOperatingJobs(), encryptLegacyWorkerIds()])
+    .catch((error) => logger.error(`Initial operating jobs failed: ${error}`))
+    .finally(() => { running = false; });
   const timer = setInterval(() => {
     if (running) return;
     running = true;

@@ -12,13 +12,19 @@ const wrap = (fn: (req: AuthenticatedRequest, res: Response) => Promise<void>) =
   (req: Request, res: Response, next: NextFunction) =>
     fn(req as AuthenticatedRequest, res).catch(next);
 
-async function mayWriteFarm(req: AuthenticatedRequest, farmId: string) {
+type FarmGrantRole = 'owner' | 'manager' | 'finance' | 'agronomist' | 'dispatcher' | 'drone_pilot' | 'worker' | 'supervisor' | 'vba' | 'support' | 'iot_engineer';
+
+async function mayWriteFarm(
+  req: AuthenticatedRequest,
+  farmId: string,
+  allowedRoles: FarmGrantRole[] = ['owner', 'manager', 'vba'],
+) {
   if (req.user!.role === 'admin') return true;
   const grant = await prisma.roleGrant.findFirst({
     where: {
       user_id: req.user!.id, farm_id: farmId, status: 'active',
       OR: [{ expires_at: null }, { expires_at: { gt: new Date() } }],
-      role: { in: ['owner', 'manager', 'finance', 'agronomist', 'iot_engineer', 'dispatcher', 'worker', 'supervisor'] },
+      role: { in: allowedRoles },
     },
   });
   if (grant) return true;
@@ -116,11 +122,11 @@ router.get('/institutions/:farmId/summary', authenticate, authorize('admin', 'in
   const allowed = req.user!.role === 'admin'
     ? ['farmName', 'location', 'farm_size', 'crop_type', 'status', 'updated_at']
     : grant!.fields;
-  const filteredFarm = Object.fromEntries(Object.entries(farm).filter(([key]) => key === 'id' || allowed.includes(key)));
+  const filteredFarm = Object.fromEntries(Object.entries(farm).filter(([key]) => allowed.includes(key)));
   sendSuccess(res, {
     purpose_limited: true, purpose: grant?.purpose ?? 'administrative review', fields: allowed,
     grant_expires_at: grant?.expires_at ?? null, farm: filteredFarm,
-    source_freshness: farm.updated_at, evidence_status: 'operator_review_required',
+    source_freshness: allowed.includes('updated_at') ? farm.updated_at : null, evidence_status: 'operator_review_required',
   });
 }));
 
@@ -1005,7 +1011,7 @@ router.get('/privacy/:farmId', authenticate, adminOnly, wrap(async (req, res) =>
   const farmId = req.params.farmId;
   const [farm, workers, grants, mutationStatuses] = await Promise.all([
     prisma.farm.findUnique({ where: { id: farmId }, select: { id: true } }),
-    prisma.worker.count({ where: { farm_id: farmId, national_id_encrypted: { not: null } } }),
+    prisma.worker.count({ where: { farm_id: farmId, national_id_encrypted: { startsWith: 'v1:' } } }),
     prisma.institutionGrant.findMany({
       where: { farm_id: farmId }, select: { id: true, institution_id: true, purpose: true, fields: true, status: true, expires_at: true, revoked_at: true },
       orderBy: { created_at: 'desc' },
