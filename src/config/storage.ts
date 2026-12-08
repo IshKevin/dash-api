@@ -3,6 +3,13 @@ import {
   HeadBucketCommand,
   CreateBucketCommand,
   GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  ListPartsCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { Readable } from 'stream';
@@ -103,5 +110,80 @@ export async function checkStorageHealth(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+// ── Multipart uploads (resumable media, src/services/media.ts) ──────────────
+// Each upload-session part is one S3 multipart part (same part number). A
+// repeated part is uploaded again; completion names the ETag of the latest
+// upload of each part (recorded in media_upload_part) after ListParts confirms
+// S3 holds it. SeaweedFS implements the standard multipart calls.
+
+export async function createMultipartUpload(key: string, contentType: string): Promise<string> {
+  await ensureBucketReady();
+  const r = await s3Client.send(new CreateMultipartUploadCommand({ Bucket: STORAGE_BUCKET, Key: key, ContentType: contentType }));
+  if (!r.UploadId) throw new Error('Object storage returned no UploadId');
+  return r.UploadId;
+}
+
+export async function uploadPart(key: string, uploadId: string, partNumber: number, body: Buffer): Promise<string> {
+  const r = await s3Client.send(new UploadPartCommand({
+    Bucket: STORAGE_BUCKET, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: body, ContentLength: body.length,
+  }));
+  return r.ETag ?? '';
+}
+
+/**
+ * Parts S3 holds for an upload, per part number. SeaweedFS keeps every upload
+ * of a part number (one entry each) and composes by ETag, so a number can
+ * list several entries; callers pick the ETag they last stored.
+ */
+export async function listParts(key: string, uploadId: string): Promise<Map<number, { etag: string; size: number }[]>> {
+  const out = new Map<number, { etag: string; size: number }[]>();
+  let marker: string | undefined;
+  for (;;) {
+    const r = await s3Client.send(new ListPartsCommand({ Bucket: STORAGE_BUCKET, Key: key, UploadId: uploadId, PartNumberMarker: marker }));
+    for (const p of r.Parts ?? []) {
+      if (p.PartNumber) out.set(p.PartNumber, [...(out.get(p.PartNumber) ?? []), { etag: p.ETag ?? '', size: Number(p.Size ?? 0) }]);
+    }
+    if (!r.IsTruncated || !r.NextPartNumberMarker) break;
+    marker = String(r.NextPartNumberMarker);
+  }
+  return out;
+}
+
+export async function completeMultipartUpload(key: string, uploadId: string, parts: { PartNumber: number; ETag: string }[]): Promise<void> {
+  await s3Client.send(new CompleteMultipartUploadCommand({ Bucket: STORAGE_BUCKET, Key: key, UploadId: uploadId, MultipartUpload: { Parts: parts } }));
+}
+
+export async function abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+  try {
+    await s3Client.send(new AbortMultipartUploadCommand({ Bucket: STORAGE_BUCKET, Key: key, UploadId: uploadId }));
+  } catch (error: any) {
+    if (error?.name !== 'NoSuchUpload' && error?.$metadata?.httpStatusCode !== 404) throw error;
+  }
+}
+
+export async function headObject(key: string): Promise<{ size: number; contentType?: string } | null> {
+  try {
+    const r = await s3Client.send(new HeadObjectCommand({ Bucket: STORAGE_BUCKET, Key: key }));
+    return { size: Number(r.ContentLength ?? 0), contentType: r.ContentType };
+  } catch (error: any) {
+    if (error?.name === 'NotFound' || error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404) return null;
+    throw error;
+  }
+}
+
+/** Stream an object, optionally a byte range ("bytes=a-b"). */
+export async function getObjectRangeStream(key: string, range?: string): Promise<Readable> {
+  const r = await s3Client.send(new GetObjectCommand({ Bucket: STORAGE_BUCKET, Key: key, Range: range }));
+  return r.Body as Readable;
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  try {
+    await s3Client.send(new DeleteObjectCommand({ Bucket: STORAGE_BUCKET, Key: key }));
+  } catch (error: any) {
+    if (error?.$metadata?.httpStatusCode !== 404) throw error;
   }
 }

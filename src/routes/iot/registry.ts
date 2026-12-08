@@ -1,170 +1,45 @@
 /**
- * Smart Farm IoT: gateway/device registry and telemetry reads.
- *
- * dash-api owns who may send data (this registry). The data engine
- * (pwallet-engine) receives gateway batches, stores readings and tracks
- * freshness; these routes read its tables after checking farm access.
- *
- * Writes (register, commission, revoke) are admin-only until a dedicated
- * engineer role exists. Reads follow farm access: admins all farms, farmers
- * their own, VBAs farms of farmers in their territory. A farm, gateway or
- * device the caller may not see answers 404, never 403, so ids cannot be probed.
+ * Gateway/device registry, commissioning (activation, calibration, replacement)
+ * and telemetry reads. Mounted under /api/iot by ./index.ts.
  */
 import { Router, Response } from 'express';
-import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
-import { prisma } from '../lib/prisma';
-import { authenticate, authorize } from '../middleware/auth';
-import { asyncHandler } from '../utils/asyncHandler';
-import { AuthenticatedRequest } from '../types/auth';
-import { canAccessFarmer, farmerScope } from '../utils/agentScope';
-import { sendSuccess, sendCreated, sendNotFound, sendError, sendValidationError } from '../utils/responses';
+import { prisma } from '../../lib/prisma';
+import { authenticate } from '../../middleware/auth';
+import { asyncHandler } from '../../utils/asyncHandler';
+import { AuthenticatedRequest } from '../../types/auth';
+import { sendSuccess, sendCreated, sendNotFound, sendError, sendValidationError } from '../../utils/responses';
+import { Bucket, deviceStates, enqueueEngineJob, readingSeries } from '../../services/engineData';
 import {
-  Bucket,
-  DeviceState,
-  GatewayState,
-  LatestReading,
-  deviceStates,
-  gatewayStates,
-  latestReadings,
-  readingSeries,
-} from '../services/engineData';
+  DEVICE_TYPES,
+  Errors,
+  HEALTH_METRICS,
+  MESH_NODE,
+  METRICS,
+  SERIAL,
+  accessibleFarm,
+  admins,
+  deviceInclude,
+  farmWhere,
+  fitsDecimal,
+  gatewayInclude,
+  isUniqueViolation,
+  normalizePublicKey,
+  optionalCoord,
+  optionalDate,
+  optionalDecimal,
+  optionalInt,
+  optionalText,
+  presentCalibration,
+  presentDevice,
+  presentGateway,
+  readers,
+  roundDecimal,
+  withDeviceState,
+  withGatewayState,
+} from './common';
 
 const router = Router();
-const readers = authorize('admin', 'agent', 'farmer');
-const admins = authorize('admin');
-
-// ── Validation ──────────────────────────────────────────────────────────────
-
-type Errors = { field: string; message: string }[];
-
-const SERIAL = /^[A-Za-z0-9._-]{3,64}$/;
-const MESH_NODE = /^[!A-Za-z0-9_-]{1,32}$/;
-const DEVICE_TYPES = ['soil_station', 'weather_station', 'other'];
-export const METRICS = [
-  'soil_vwc', 'soil_temp', 'soil_ec', 'soil_ph', 'air_temp', 'air_humidity', 'rainfall',
-  'solar_radiation', 'wind_speed', 'leaf_wetness', 'battery_mv', 'battery_pct', 'rssi_dbm', 'snr_db',
-];
-
-/** Ed25519 public keys are 32 bytes; dash-api stores them base64-encoded. */
-export function normalizePublicKey(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const s = raw.trim();
-  if (!/^[A-Za-z0-9+/]{42,44}={0,2}$/.test(s)) return null;
-  const bytes = Buffer.from(s, 'base64');
-  return bytes.length === 32 ? bytes.toString('base64') : null;
-}
-
-/** Short fingerprint an engineer can compare with the gateway's display. */
-export function keyFingerprint(publicKey: string | null): string | null {
-  if (!publicKey) return null;
-  const hex = crypto.createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest('hex').slice(0, 16);
-  return hex.match(/.{4}/g)!.join(':');
-}
-
-function optionalText(body: any, field: string, max: number, errors: Errors): string | null | undefined {
-  if (body[field] === undefined) return undefined;
-  if (body[field] === null || body[field] === '') return null;
-  if (typeof body[field] !== 'string' || body[field].trim().length > max) {
-    errors.push({ field, message: `${field} must be text of at most ${max} characters` });
-    return undefined;
-  }
-  return body[field].trim();
-}
-
-function optionalInt(body: any, field: string, min: number, max: number, errors: Errors, nullable = false): number | null | undefined {
-  if (body[field] === undefined) return undefined;
-  if (body[field] === null && nullable) return null;
-  const n = Number(body[field]);
-  if (!Number.isInteger(n) || n < min || n > max) {
-    errors.push({ field, message: `${field} must be a whole number from ${min} to ${max}` });
-    return undefined;
-  }
-  return n;
-}
-
-function optionalCoord(body: any, field: string, limit: number, errors: Errors): number | null | undefined {
-  if (body[field] === undefined) return undefined;
-  if (body[field] === null) return null;
-  const n = Number(body[field]);
-  if (!Number.isFinite(n) || Math.abs(n) > limit) {
-    errors.push({ field, message: `${field} must be a number between -${limit} and ${limit}` });
-    return undefined;
-  }
-  return n;
-}
-
-function isUniqueViolation(error: unknown, field?: string): boolean {
-  const e = error as Prisma.PrismaClientKnownRequestError;
-  if (e?.code !== 'P2002') return false;
-  if (!field) return true;
-  const target = (e.meta?.target as string[] | string | undefined) ?? [];
-  return Array.isArray(target) ? target.includes(field) : String(target).includes(field);
-}
-
-// ── Access ──────────────────────────────────────────────────────────────────
-
-/** The farm if the caller may see it, else null (answer 404). */
-async function accessibleFarm(req: AuthenticatedRequest, farmId: string) {
-  const farm = await prisma.farm.findUnique({ where: { id: farmId }, select: { id: true, farmName: true, farmer_id: true, archived_at: true } });
-  if (!farm) return null;
-  return (await canAccessFarmer(req, farm.farmer_id)) ? farm : null;
-}
-
-/** Prisma filter on farms the caller may see (null = no limit, for admins). */
-async function farmWhere(req: AuthenticatedRequest): Promise<Prisma.FarmWhereInput | null> {
-  const role = req.user!.role;
-  if (role === 'admin') return null;
-  if (role === 'farmer') return { farmer_id: req.user!.id };
-  const scope = await farmerScope(req);
-  return scope ? { farmer: scope } : null;
-}
-
-// ── Presentation ────────────────────────────────────────────────────────────
-
-type GatewayRow = Prisma.IotGatewayGetPayload<{ include: { farm: { select: { farmName: true } } } }>;
-type DeviceRow = Prisma.IotDeviceGetPayload<{ include: { gateway: { select: { name: true; serial: true } } } }>;
-
-function presentGateway(g: GatewayRow, state: GatewayState | undefined, isAdmin: boolean) {
-  const { public_key, revoked_by, created_by, farm, ...rest } = g;
-  return {
-    ...rest,
-    farm_name: farm?.farmName,
-    has_public_key: Boolean(public_key),
-    public_key_fingerprint: keyFingerprint(public_key),
-    ...(isAdmin ? { revoked_by, created_by } : {}),
-    state: state ?? null,
-  };
-}
-
-function presentDevice(d: DeviceRow, state: DeviceState | undefined, latest: LatestReading[] | undefined, isAdmin: boolean) {
-  const { revoked_by, created_by, activated_by, gateway, ...rest } = d;
-  return {
-    ...rest,
-    gateway_name: gateway?.name,
-    gateway_serial: gateway?.serial,
-    ...(isAdmin ? { revoked_by, created_by, activated_by } : {}),
-    // NO_DATA until the engine has heard from the device. Never a zero reading.
-    state: state ?? null,
-    latest: latest?.map(({ device_id, ...r }) => r) ?? [],
-  };
-}
-
-const gatewayInclude = { farm: { select: { farmName: true } } } as const;
-const deviceInclude = { gateway: { select: { name: true, serial: true } } } as const;
-
-async function withGatewayState(rows: GatewayRow[], isAdmin: boolean) {
-  const states = await gatewayStates(rows.map((g) => g.id));
-  return rows.map((g) => presentGateway(g, states.get(g.id), isAdmin));
-}
-
-async function withDeviceState(rows: DeviceRow[], isAdmin: boolean) {
-  const ids = rows.map((d) => d.id);
-  const [states, latest] = await Promise.all([deviceStates(ids), latestReadings(ids)]);
-  const byDevice = new Map<string, LatestReading[]>();
-  for (const r of latest) byDevice.set(r.device_id, [...(byDevice.get(r.device_id) ?? []), r]);
-  return rows.map((d) => presentDevice(d, states.get(d.id), byDevice.get(d.id), isAdmin));
-}
 
 // ── Farm overview ───────────────────────────────────────────────────────────
 
@@ -428,15 +303,24 @@ router.patch('/devices/:id', authenticate, admins, asyncHandler(async (req: Auth
 }));
 
 /**
- * POST /api/iot/devices/:id/activate
+ * POST /api/iot/devices/:id/activate  { calibration_waived_reason? }
  * Accept the installation. Only after the engine has received at least one
- * signed reading from the device (its commissioning sample). From then on its
- * readings count and it raises offline/battery alerts.
+ * signed reading from the device (its commissioning sample), and only when the
+ * device has at least one calibration or the admin states why none is needed.
+ * From then on its readings count and it raises offline/battery alerts.
  */
 router.post('/devices/:id/activate', authenticate, admins, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const errors: Errors = [];
+  const waiver = optionalText(req.body ?? {}, 'calibration_waived_reason', 500, errors);
+  if (errors.length) { sendValidationError(res, errors); return; }
   const d = await prisma.iotDevice.findUnique({ where: { id: req.params.id }, include: deviceInclude });
   if (!d) { sendNotFound(res, 'Device not found'); return; }
   if (d.status !== 'commissioning') { sendError(res, `Device is ${d.status}, not commissioning`, 409); return; }
+  const calibrations = await prisma.iotCalibration.count({ where: { device_id: d.id } });
+  if (!calibrations && !waiver) {
+    sendError(res, 'This device has no calibration. Record a calibration first, or give calibration_waived_reason (for example: factory-calibrated sensor).', 409);
+    return;
+  }
   const state = (await deviceStates([d.id])).get(d.id);
   if (!state?.last_received_at) {
     sendError(res, 'No reading has been received from this device yet. Power it on and wait for its first upload before accepting the installation.', 409);
@@ -444,11 +328,237 @@ router.post('/devices/:id/activate', authenticate, admins, asyncHandler(async (r
   }
   const updated = await prisma.iotDevice.update({
     where: { id: d.id },
-    data: { status: 'active', activated_at: new Date(), activated_by: req.user!.id },
+    data: { status: 'active', activated_at: new Date(), activated_by: req.user!.id, ...(waiver ? { calibration_waived_reason: waiver } : {}) },
     include: deviceInclude,
   });
   const [presented] = await withDeviceState([updated], true);
   sendSuccess(res, presented, 'Device activated');
+}));
+
+/**
+ * POST /api/iot/devices/:id/replace  { serial, mesh_node_id?, name?, reason }
+ * Swap broken hardware in one transaction: the old device is revoked, a new one
+ * is registered in commissioning with the same gateway, zone, position, type,
+ * interval and battery threshold (replaces_device_id = old id), and a
+ * "replacement" maintenance entry is logged. Calibrations are per device: the
+ * new hardware needs its own (or a waiver) before activation.
+ */
+router.post('/devices/:id/replace', authenticate, admins, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const b = req.body ?? {};
+  const errors: Errors = [];
+  if (typeof b.serial !== 'string' || !SERIAL.test(b.serial.trim())) errors.push({ field: 'serial', message: 'serial must be 3–64 letters, digits, dot, dash or underscore' });
+  if (b.name !== undefined && (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > 100)) errors.push({ field: 'name', message: 'name must be 1–100 characters' });
+  if (b.mesh_node_id !== undefined && b.mesh_node_id !== null && (typeof b.mesh_node_id !== 'string' || !MESH_NODE.test(b.mesh_node_id))) {
+    errors.push({ field: 'mesh_node_id', message: 'mesh_node_id must be the node id the gateway hears, e.g. !a1b2c3d4' });
+  }
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+  if (!reason || reason.length > 500) errors.push({ field: 'reason', message: 'reason is required (max 500 characters)' });
+  if (errors.length) { sendValidationError(res, errors); return; }
+
+  const old = await prisma.iotDevice.findUnique({ where: { id: req.params.id }, include: { gateway: { select: { status: true } } } });
+  if (!old) { sendNotFound(res, 'Device not found'); return; }
+  if (old.status === 'revoked') { sendError(res, 'Device is already revoked', 409); return; }
+  if (old.gateway.status === 'revoked') { sendError(res, 'The device\'s gateway is revoked; register the new device behind an active gateway', 409); return; }
+  const serial = b.serial.trim();
+  const now = new Date();
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const revoked = await tx.iotDevice.update({
+        where: { id: old.id },
+        data: { status: 'revoked', revoked_at: now, revoked_by: req.user!.id, revoked_reason: `Replaced by ${serial}: ${reason}`.slice(0, 1000) },
+        include: deviceInclude,
+      });
+      const created = await tx.iotDevice.create({
+        data: {
+          serial,
+          name: typeof b.name === 'string' ? b.name.trim() : old.name,
+          device_type: old.device_type,
+          farm_id: old.farm_id,
+          gateway_id: old.gateway_id,
+          mesh_node_id: b.mesh_node_id ?? null,
+          report_interval_seconds: old.report_interval_seconds,
+          low_battery_mv: old.low_battery_mv,
+          zone_label: old.zone_label,
+          latitude: old.latitude,
+          longitude: old.longitude,
+          replaces_device_id: old.id,
+          created_by: req.user!.id,
+        },
+        include: deviceInclude,
+      });
+      const maintenance = await tx.iotMaintenance.create({
+        data: {
+          farm_id: old.farm_id,
+          device_id: old.id,
+          gateway_id: old.gateway_id,
+          type: 'replacement',
+          finding: reason,
+          action_taken: `Replaced by ${serial} (device ${created.id})`,
+          performed_at: now,
+          performed_by: req.user!.id,
+        },
+      });
+      return { revoked, created, maintenance };
+    });
+    sendCreated(res, {
+      old_device: presentDevice(result.revoked, undefined, [], true),
+      device: presentDevice(result.created, undefined, [], true),
+      maintenance: result.maintenance,
+    }, 'Device replaced; the new device is in commissioning');
+  } catch (error) {
+    if (isUniqueViolation(error, 'serial')) { sendError(res, 'A device with this serial already exists', 409); return; }
+    if (isUniqueViolation(error, 'mesh_node_id')) { sendError(res, 'This gateway already has a device with that mesh node id', 409); return; }
+    throw error;
+  }
+}));
+
+// ── Calibration ─────────────────────────────────────────────────────────────
+
+/** GET /api/iot/devices/:id/calibrations — every version, newest first. */
+router.get('/devices/:id/calibrations', authenticate, readers, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const d = await prisma.iotDevice.findUnique({ where: { id: req.params.id }, select: { id: true, farm_id: true } });
+  if (!d || !(await accessibleFarm(req, d.farm_id))) { sendNotFound(res, 'Device not found'); return; }
+  const where: Prisma.IotCalibrationWhereInput = { device_id: d.id };
+  if (req.query.metric) where.metric = String(req.query.metric);
+  const rows = await prisma.iotCalibration.findMany({ where, orderBy: [{ created_at: 'desc' }, { version: 'desc' }], take: 500 });
+  sendSuccess(res, rows.map(presentCalibration));
+}));
+
+const PROBE = /^[A-Za-z0-9._-]{0,32}$/;
+
+/**
+ * Turn the three accepted input styles into gain/offset:
+ *  - gain (+ offset, default 0)
+ *  - reference_value + raw_at_reference: single-point offset, gain 1
+ *  - points: [{reference, raw}, {reference, raw}]: two-point linear fit
+ */
+export function calibrationFromBody(b: any, errors: Errors): {
+  gain: number; offset: number; reference_value: number | null; raw_at_reference: number | null; points: { reference: number; raw: number }[] | null;
+} | null {
+  const hasGain = b.gain !== undefined || b.offset !== undefined;
+  const hasSingle = b.reference_value !== undefined || b.raw_at_reference !== undefined;
+  const hasPoints = b.points !== undefined;
+  const styles = [hasGain, hasSingle, hasPoints].filter(Boolean).length;
+  if (styles !== 1) {
+    errors.push({ field: 'gain', message: 'give exactly one of: gain (+ offset), reference_value + raw_at_reference, or points (two reference/raw pairs)' });
+    return null;
+  }
+  if (hasGain) {
+    const gain = optionalDecimal(b, 'gain', errors);
+    const offset = optionalDecimal(b, 'offset', errors);
+    if (gain === undefined && b.gain === undefined) errors.push({ field: 'gain', message: 'gain is required with offset' });
+    if (gain === 0) errors.push({ field: 'gain', message: 'gain cannot be 0' });
+    if (errors.length) return null;
+    return { gain: gain as number, offset: (offset as number | undefined) ?? 0, reference_value: null, raw_at_reference: null, points: null };
+  }
+  if (hasSingle) {
+    const ref = optionalDecimal(b, 'reference_value', errors);
+    const raw = optionalDecimal(b, 'raw_at_reference', errors);
+    if (b.reference_value === undefined) errors.push({ field: 'reference_value', message: 'reference_value is required with raw_at_reference' });
+    if (b.raw_at_reference === undefined) errors.push({ field: 'raw_at_reference', message: 'raw_at_reference is required with reference_value' });
+    if (errors.length) return null;
+    const offset = roundDecimal((ref as number) - (raw as number));
+    if (!fitsDecimal(offset)) { errors.push({ field: 'reference_value', message: 'resulting offset is out of range' }); return null; }
+    return { gain: 1, offset, reference_value: ref as number, raw_at_reference: raw as number, points: null };
+  }
+  if (!Array.isArray(b.points) || b.points.length !== 2) {
+    errors.push({ field: 'points', message: 'points must be two {reference, raw} pairs' });
+    return null;
+  }
+  const pts: { reference: number; raw: number }[] = [];
+  b.points.forEach((p: any, i: number) => {
+    const e: Errors = [];
+    const reference = optionalDecimal(p ?? {}, 'reference', e);
+    const raw = optionalDecimal(p ?? {}, 'raw', e);
+    if (e.length || reference === undefined || raw === undefined) errors.push({ field: `points[${i}]`, message: 'each point needs numeric reference and raw values' });
+    else pts.push({ reference: reference as number, raw: raw as number });
+  });
+  if (errors.length) return null;
+  if (pts[0].raw === pts[1].raw) {
+    errors.push({ field: 'points', message: 'the two points must have different raw values' });
+    return null;
+  }
+  const gainExact = (pts[1].reference - pts[0].reference) / (pts[1].raw - pts[0].raw);
+  const gain = roundDecimal(gainExact);
+  const offset = roundDecimal(pts[0].reference - gainExact * pts[0].raw);
+  if (gain === 0 || !fitsDecimal(gain) || !fitsDecimal(offset)) {
+    errors.push({ field: 'points', message: 'these points give a gain/offset out of range (gain must not be 0)' });
+    return null;
+  }
+  return { gain, offset, reference_value: null, raw_at_reference: null, points: pts };
+}
+
+/**
+ * POST /api/iot/devices/:id/calibrations
+ * { metric, probe?, reference_method, (gain, offset?) | (reference_value, raw_at_reference) | points: [{reference, raw} x2],
+ *   valid_from?, expires_at?, notes? }
+ * Records the next version for (device, probe, metric) and asks the engine to
+ * recalibrate matching readings (job telemetry.recalibrate). Raw values are
+ * never changed; the engine recomputes calibrated values beside them.
+ */
+router.post('/devices/:id/calibrations', authenticate, admins, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const b = req.body ?? {};
+  const errors: Errors = [];
+  if (typeof b.metric !== 'string' || !METRICS.includes(b.metric)) errors.push({ field: 'metric', message: `metric must be one of ${METRICS.join(', ')}` });
+  else if (HEALTH_METRICS.includes(b.metric)) errors.push({ field: 'metric', message: `${b.metric} is a device-health metric and is not calibrated` });
+  if (b.probe !== undefined && b.probe !== null && (typeof b.probe !== 'string' || !PROBE.test(b.probe.trim()))) {
+    errors.push({ field: 'probe', message: 'probe must be up to 32 letters, digits, dot, dash or underscore ("" = every probe)' });
+  }
+  if (typeof b.reference_method !== 'string' || !b.reference_method.trim() || b.reference_method.trim().length > 60) {
+    errors.push({ field: 'reference_method', message: 'reference_method is required, e.g. gravimetric_sample, reference_probe, lab, buffer_solution, factory (max 60 characters)' });
+  }
+  const validFrom = optionalDate(b, 'valid_from', errors);
+  const expiresAt = optionalDate(b, 'expires_at', errors, true);
+  const notes = optionalText(b, 'notes', 2000, errors);
+  const cal = calibrationFromBody(b, errors);
+  const from = (validFrom as Date | undefined) ?? new Date();
+  if (expiresAt && expiresAt <= from) errors.push({ field: 'expires_at', message: 'expires_at must be after valid_from' });
+  if (errors.length || !cal) { sendValidationError(res, errors); return; }
+
+  const d = await prisma.iotDevice.findUnique({ where: { id: req.params.id }, select: { id: true, farm_id: true, status: true } });
+  if (!d) { sendNotFound(res, 'Device not found'); return; }
+  if (d.status === 'revoked') { sendError(res, 'A revoked device cannot be calibrated', 409); return; }
+
+  const probe = typeof b.probe === 'string' ? b.probe.trim() : '';
+  const pointNote = cal.points
+    ? `Two-point: raw ${cal.points[0].raw} → ${cal.points[0].reference}; raw ${cal.points[1].raw} → ${cal.points[1].reference}`
+    : null;
+  try {
+    const { calibration, queued } = await prisma.$transaction(async (tx) => {
+      const last = await tx.iotCalibration.aggregate({ where: { device_id: d.id, probe, metric: b.metric }, _max: { version: true } });
+      const calibration = await tx.iotCalibration.create({
+        data: {
+          device_id: d.id,
+          probe,
+          metric: b.metric,
+          version: (last._max.version ?? 0) + 1,
+          gain: cal.gain,
+          offset: cal.offset,
+          reference_method: b.reference_method.trim(),
+          reference_value: cal.reference_value,
+          raw_at_reference: cal.raw_at_reference,
+          valid_from: from,
+          expires_at: expiresAt ?? null,
+          notes: [notes, pointNote].filter(Boolean).join('\n') || null,
+          calibrated_by: req.user!.id,
+        },
+      });
+      const queued = await enqueueEngineJob(tx, {
+        queue: 'telemetry',
+        job_type: 'telemetry.recalibrate',
+        idempotency_key: `recalibrate:${calibration.id}`,
+        farm_id: d.farm_id,
+        // probe '' applies to every probe of the device: recalibrate all of them (null)
+        payload: { device_id: d.id, metric: b.metric, probe: probe || null },
+      });
+      return { calibration, queued };
+    });
+    sendCreated(res, { ...presentCalibration(calibration), recalibration_queued: queued }, `Calibration v${calibration.version} recorded`);
+  } catch (error) {
+    if (isUniqueViolation(error)) { sendError(res, 'Another calibration was recorded at the same moment; try again', 409); return; }
+    throw error;
+  }
 }));
 
 /** POST /api/iot/devices/:id/revoke  { reason } */

@@ -27,7 +27,8 @@
 # "avocado-net" network so containers can reach the API as http://dash-api:5000.
 #
 # The data engine (pwallet-engine, ../engine) has its own compose file too; it
-# joins the "avocado-data" network to reach PostgreSQL. Start this stack first.
+# joins the "avocado-data" network to reach PostgreSQL and SeaweedFS (media).
+# Start this stack first.
 
 name: avocado-backend
 
@@ -86,6 +87,10 @@ services:
     networks:
       backend:
         aliases: [avocado-backend-seaweedfs]
+      # The data engine's media worker (../engine) reads originals and writes
+      # derivatives here (same S3 credentials and bucket as the API).
+      avocado-data:
+        aliases: [avocado-backend-seaweedfs]
 
   api:
     build:
@@ -133,6 +138,18 @@ services:
       # Shows SMS activation codes on screen while Africa's Talking is not configured.
       ALLOW_TEST_OTP: ${ALLOW_TEST_OTP:-true}
       AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-200}
+      # ── Media plane (cameras, NVRs, drones) ──
+      # base64 of 32 random bytes (openssl rand -base64 32). Encrypts camera/NVR
+      # stream URLs + credentials and pilot licence references. Blank = key
+      # derived from JWT_SECRET (development only; logged as a warning).
+      MEDIA_CREDENTIALS_KEY: ${MEDIA_CREDENTIALS_KEY:-}
+      CAMERA_OFFLINE_AFTER_S: ${CAMERA_OFFLINE_AFTER_S:-1800}
+      MEDIA_MAX_BYTES: ${MEDIA_MAX_BYTES:-4294967296}
+      MEDIA_PART_SIZE: ${MEDIA_PART_SIZE:-8388608}
+      MEDIA_UPLOAD_SESSION_TTL_H: ${MEDIA_UPLOAD_SESSION_TTL_H:-24}
+      MEDIA_SYNC_VERIFY_MAX_BYTES: ${MEDIA_SYNC_VERIFY_MAX_BYTES:-67108864}
+      MEDIA_STREAM_TOKEN_TTL_S: ${MEDIA_STREAM_TOKEN_TTL_S:-300}
+      EDGE_SIGNATURE_MAX_SKEW_S: ${EDGE_SIGNATURE_MAX_SKEW_S:-300}
       RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-1000}
     # Localhost-only, for the local frontend (http://localhost:5000/api).
     # Coolify's proxy reaches 5000 over the network; if 5000 is taken on the
@@ -157,7 +174,7 @@ networks:
   # Shared with the frontend stack; only the API joins it.
   avocado-net:
     name: avocado-net
-  # Shared with the data engine stack (pwallet-engine); only PostgreSQL joins it.
+  # Shared with the data engine stack (pwallet-engine); PostgreSQL and SeaweedFS join it.
   avocado-data:
     name: avocado-data
 

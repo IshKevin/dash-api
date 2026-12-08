@@ -75,6 +75,12 @@ Defined in `src/middleware/auth.ts`:
 | Facilities, Opportunities | full | create/edit (opportunities: own) | read (area-filtered), express interest | read facilities |
 | Pending Farmers (`/api/pending-farmers`) | full | list/create (not scoped to creator — see note) | — | — |
 | Analytics / Reports (`/api/analytics`) | full | regional/farmers only | — | dashboard/sales/products/orders |
+| Smart Farm IoT (`/api/iot`) — see "Smart Farm IoT" below | R/W all | R farms in territory; rules R; alert work orders | R own farm; acknowledge own alerts | — |
+| Media (`/api/media`) — see "Media, cameras and security events" | R/W all, reprocess, retention | upload manual/drone media on farms in territory; R non-security media in territory | upload manual media on own farm; R own farm's media (incl. camera footage) | — |
+| Cameras / NVRs (`/api/cameras`, `/api/nvrs`) | R/W all | — (403 list, 404 item) | R own farm | — |
+| Security events (`/api/security-events`) | R/W all, review | — (403 list, 404 item) | R own farm, review | — |
+| Edge API (`/api/edge`) | gateway-signed (Ed25519), no user token | | | |
+| Drone operations (`/api/drone`) — see "Drone operations" | R/W all (engineer, dispatcher, pilot) | request missions + R on farms in territory; cancel own early requests | request + R own farm's missions; authorize flight; accept delivery; cancel early | — |
 | Settings, Logs, Monitoring | admin only | — | — | — |
 | Weather, Geography, Training, Welcome | mostly public/any-authenticated | same | same | same |
 
@@ -87,6 +93,49 @@ Defined in `src/middleware/auth.ts`:
 - **Self-registration**: `POST /api/auth/register` creates farmers as active; `agent` and `shop_manager` sign-ups are created **inactive** (no token) until an admin activates them, because those roles see other people's data. Admins are notified.
 - **Shops own products through a linked supplier row**: every Shop has a Supplier with the same id (`is_shop_supplier`); products/inventory/procurement are scoped to the manager's shop.
 - **Order / Cart checkout**: `customer_id` is optional — the buyer's own customer record is found or created from their account; agents may pass `farmer_id` to order on a farmer's behalf (`Order.placed_by` = agent). Legacy note: `Customer` has no `user_id` FK (customers aren't necessarily registered users). `cart.ts /checkout` and `orders.ts POST /` verify the supplied `customer_id`'s `email` matches the requester's own account email for non-staff roles, since there's no direct FK to check against.
+
+## Smart Farm IoT (`/api/iot`)
+
+Until a dedicated IoT-engineer role exists, `admin` performs every write. Reads follow farm access (`accessibleFarm`/`farmWhere` in `src/routes/iot/common.ts`, built on `canAccessFarmer`/`farmerScope`): admins all farms, farmers their own, VBAs farms of farmers in their territory. A farm, gateway, device, calibration list or alert the caller may not see answers **404**, never 403.
+
+| Capability | admin | agent | farmer |
+|---|---|---|---|
+| Gateways/devices: register, edit, revoke, activate (needs a calibration or `calibration_waived_reason`), replace | ✓ | — | — |
+| Overview, devices, gateways, readings, calibration list (`GET /devices/:id/calibrations`) | all | farms in territory | own farm |
+| Record a calibration (`POST /devices/:id/calibrations`) | ✓ | — | — |
+| Maintenance log: `GET /maintenance` / `POST /maintenance` | R/W | R (territory) | R (own) |
+| Alert rules: `GET /rules`, `GET /rules/:id` | all | all-farm rules + farms in territory | — (403) |
+| Alert rules: create, edit (new version when active), activate, retire | ✓ | — | — |
+| Alerts: `GET /alerts`, `GET /alerts/:id` | all | territory | own farm |
+| Acknowledge an alert | ✓ | — (403) | own farm |
+| Create a work order from an alert (maintenance `ServiceRequest`) | ✓ | farms in territory | — (403) |
+
+## Media, cameras and security events
+
+Until engineer/dispatcher roles exist, `admin` performs every camera/NVR write. Code: `src/routes/media`, `src/routes/cameras.ts`, `src/routes/securityEvents.ts`, `src/routes/edge.ts`, `src/services/media.ts`.
+
+- **Security footage** (media with `source_type` `camera` or `nvr`), cameras, NVRs and security events: **admin and the farm owner only**. VBAs get 403 on these lists and 404 on single records; other farmers 404.
+- **Other media** (`manual`, `drone`): admin, farm owner, and VBAs serving the farm (territory). A media asset the caller may not see answers 404.
+- **Uploads**: admin any farm/source; VBA `manual`/`drone` on farms in territory; farmer `manual` on own farm. An upload session is only visible to the user (or gateway) that created it (admins see all user sessions).
+- **Playback**: `GET /api/media/:id/url` re-checks visibility and logs to `media_access_log`; the returned `/api/media/stream/:token` link is unauthenticated but HMAC-signed for one asset, variant and user, expires within 5 minutes, and re-checks that the user is still active and may see the asset.
+- **Write-only secrets**: camera/NVR `stream_url`, `username`/`password` and pilot `licence_reference` are encrypted (AES-256-GCM, `MEDIA_CREDENTIALS_KEY`) and never returned; responses carry `has_stream_url` / `has_credentials` / `has_licence_reference`.
+- **Security event review** (`POST /api/security-events/:id/review`): admin or the farm owner. Detections are *suggested events*, never accusations.
+- **Reprocess / retention changes**: admin only, logged in `media_access_log`.
+- **Edge API** (`/api/edge/*`): no user token; every request is signed by the farm gateway (Ed25519, same scheme as engine ingest). Revoked gateways and archived farms get 403; a gateway may only act for cameras registered behind it (`camera.gateway_id`).
+
+## Drone operations
+
+`admin` acts as engineer, dispatcher and pilot. Reads of missions follow farm access (admin all, farmer own farms, VBA territory; others 404). Aircraft and pilots: admin only.
+
+| Action | admin | agent | farmer |
+|---|---|---|---|
+| Request a mission (`POST /missions`) | any farm | farms in territory | own farm |
+| Review, quote, deposit, schedule, preflight, start, flight logs, media-uploaded, findings (+ review), review-complete, deliver, reflight | ✓ | — | — |
+| Authorize the flight (owner consent) | on the owner's behalf | — | own farm |
+| Accept delivery | ✓ | — | own farm |
+| Cancel | before delivery | own request, while requested/technically_reviewed/quoted | own farm, while requested/technically_reviewed/quoted |
+
+Pre-flight checks and flight logs are append-only (no edit/delete routes; a database trigger rejects UPDATE); a flight log is corrected by posting a new one with `corrects_log_id`.
 
 ## VBA territory
 
