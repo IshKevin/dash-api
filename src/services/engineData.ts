@@ -27,6 +27,11 @@ export interface DeviceState {
   snr_db: string | null;
   health_observed_at: Date | null;
   battery_state: 'UNKNOWN' | 'OK' | 'LOW';
+  /** Over readings observed in the last 24 h (engine sequence-gap pass); null when unknown. */
+  seq_expected_24h: number | null;
+  seq_received_24h: number | null;
+  /** Share of expected packets that never arrived (0–100, one decimal); null when unknown. */
+  packet_loss_pct: number | null;
 }
 
 export interface GatewayState {
@@ -38,16 +43,23 @@ export interface GatewayState {
   status_changed_at: Date | null;
 }
 
+export type CalibrationStatus = 'pending' | 'applied' | 'missing' | 'expired' | 'not_required';
+
 export interface LatestReading {
   device_id: string;
   metric: string;
   probe: string;
+  /** Calibrated value when calibration_status = 'applied', else the raw value. */
   value: string;
+  raw_value: string;
+  calibration_status: CalibrationStatus;
   unit: string;
   observed_at: Date;
   received_at: Date;
   quality_flags: string[];
 }
+
+const UNCALIBRATED = ['pending', 'missing', 'expired'];
 
 export type Bucket = 'raw' | '15m' | '1h' | '1d';
 const BUCKET_INTERVAL: Record<Exclude<Bucket, 'raw'>, string> = { '15m': '15 minutes', '1h': '1 hour', '1d': '1 day' };
@@ -76,12 +88,53 @@ async function engineQuery<T>(query: Prisma.Sql, fallback: T): Promise<T> {
 }
 
 const str = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+/** Packet loss from the engine's sequence-gap counters; null when not evaluated or too few readings. */
+export function packetLossPct(expected: number | null, received: number | null): number | null {
+  if (expected === null || received === null || expected <= 0) return null;
+  const lost = Math.max(0, expected - received);
+  return Math.round((lost / expected) * 1000) / 10;
+}
+
+/** The value to show: calibrated when the engine applied a calibration, else raw. */
+const shownValue = (r: { raw_value: unknown; calibrated_value: unknown; calibration_status: string }) =>
+  String(r.calibration_status === 'applied' && r.calibrated_value !== null ? r.calibrated_value : r.raw_value);
+
+/**
+ * Enqueue an engine job (processing.job) inside the caller's transaction.
+ * Idempotent on idempotency_key. Runs under a savepoint so that, when the
+ * engine is not deployed (processing schema missing), the caller's own writes
+ * still commit; returns false in that case.
+ */
+export async function enqueueEngineJob(
+  tx: Prisma.TransactionClient,
+  job: { queue: string; job_type: string; idempotency_key: string; farm_id?: string | null; payload: Record<string, unknown> }
+): Promise<boolean> {
+  await tx.$executeRawUnsafe('SAVEPOINT enqueue_engine_job');
+  try {
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO processing.job (queue, job_type, idempotency_key, farm_id, payload_json)
+      VALUES (${job.queue}, ${job.job_type}, ${job.idempotency_key}, ${job.farm_id ?? null}, ${JSON.stringify(job.payload)}::jsonb)
+      ON CONFLICT (idempotency_key) DO NOTHING`);
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT enqueue_engine_job');
+    return true;
+  } catch (error) {
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT enqueue_engine_job');
+    if (isEngineSchemaMissing(error)) {
+      logger.warn(`Engine job ${job.job_type} (${job.idempotency_key}) not queued: pwallet-engine tables not found`);
+      return false;
+    }
+    throw error;
+  }
+}
 
 export async function deviceStates(deviceIds: string[]): Promise<Map<string, DeviceState>> {
   if (!deviceIds.length) return new Map();
   const rows = await engineQuery<any[]>(
     Prisma.sql`SELECT device_id, last_observed_at, last_received_at, last_sequence, freshness, freshness_changed_at,
-                      battery_mv, battery_pct, rssi_dbm, snr_db, health_observed_at, battery_state
+                      battery_mv, battery_pct, rssi_dbm, snr_db, health_observed_at, battery_state,
+                      seq_expected_24h, seq_received_24h
                  FROM telemetry.device_state WHERE device_id = ANY(${deviceIds})`,
     []
   );
@@ -95,6 +148,9 @@ export async function deviceStates(deviceIds: string[]): Promise<Map<string, Dev
         battery_pct: str(r.battery_pct),
         rssi_dbm: str(r.rssi_dbm),
         snr_db: str(r.snr_db),
+        seq_expected_24h: num(r.seq_expected_24h),
+        seq_received_24h: num(r.seq_received_24h),
+        packet_loss_pct: packetLossPct(num(r.seq_expected_24h), num(r.seq_received_24h)),
       } as DeviceState,
     ])
   );
@@ -127,7 +183,8 @@ export async function latestReadings(deviceIds: string[]): Promise<LatestReading
   if (!deviceIds.length) return [];
   const rows = await engineQuery<any[]>(
     Prisma.sql`SELECT DISTINCT ON (device_id, probe, metric)
-                      device_id, metric, probe, raw_value, unit, observed_at, received_at, quality_flags
+                      device_id, metric, probe, raw_value, calibrated_value, calibration_status,
+                      unit, observed_at, received_at, quality_flags
                  FROM telemetry.reading
                 WHERE device_id = ANY(${deviceIds})
                 ORDER BY device_id, probe, metric, observed_at DESC`,
@@ -137,7 +194,9 @@ export async function latestReadings(deviceIds: string[]): Promise<LatestReading
     device_id: r.device_id,
     metric: r.metric,
     probe: r.probe,
-    value: String(r.raw_value),
+    value: shownValue(r),
+    raw_value: String(r.raw_value),
+    calibration_status: r.calibration_status,
     unit: r.unit,
     observed_at: r.observed_at,
     received_at: r.received_at,
@@ -148,11 +207,16 @@ export async function latestReadings(deviceIds: string[]): Promise<LatestReading
 export interface SeriesPoint {
   t: Date;
   probe: string;
+  /** raw bucket: calibrated value when applied, else raw */
   value?: string;
+  raw_value?: string;
+  calibration_status?: CalibrationStatus;
   min?: string;
   avg?: string;
   max?: string;
   count?: number;
+  /** readings in the bucket whose value is not calibrated (pending, missing or expired) */
+  uncalibrated_count?: number;
   quality_flags?: string[];
 }
 
@@ -171,7 +235,7 @@ export async function readingSeries(
 ): Promise<SeriesPoint[]> {
   if (bucket === 'raw') {
     const rows = await engineQuery<any[]>(
-      Prisma.sql`SELECT observed_at AS t, probe, raw_value, quality_flags
+      Prisma.sql`SELECT observed_at AS t, probe, raw_value, calibrated_value, calibration_status, quality_flags
                    FROM telemetry.reading
                   WHERE device_id = ${deviceId} AND metric = ${metric}
                     AND observed_at >= ${from} AND observed_at < ${to}
@@ -179,15 +243,28 @@ export async function readingSeries(
                   LIMIT ${limit}`,
       []
     );
-    return rows.map((r) => ({ t: r.t, probe: r.probe, value: String(r.raw_value), quality_flags: r.quality_flags ?? [] }));
+    return rows.map((r) => ({
+      t: r.t,
+      probe: r.probe,
+      value: shownValue(r),
+      raw_value: String(r.raw_value),
+      calibration_status: r.calibration_status,
+      uncalibrated_count: UNCALIBRATED.includes(r.calibration_status) ? 1 : 0,
+      quality_flags: r.quality_flags ?? [],
+    }));
   }
   const interval = BUCKET_INTERVAL[bucket];
   const rows = await engineQuery<any[]>(
-    Prisma.sql`SELECT date_bin(${interval}::interval, observed_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS t,
-                      probe, min(raw_value) AS min, avg(raw_value) AS avg, max(raw_value) AS max, count(*)::int AS count
-                 FROM telemetry.reading
-                WHERE device_id = ${deviceId} AND metric = ${metric}
-                  AND observed_at >= ${from} AND observed_at < ${to}
+    Prisma.sql`WITH r AS (
+                 SELECT observed_at, probe, calibration_status,
+                        COALESCE(CASE WHEN calibration_status = 'applied' THEN calibrated_value END, raw_value) AS v
+                   FROM telemetry.reading
+                  WHERE device_id = ${deviceId} AND metric = ${metric}
+                    AND observed_at >= ${from} AND observed_at < ${to})
+               SELECT date_bin(${interval}::interval, observed_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS t,
+                      probe, min(v) AS min, avg(v) AS avg, max(v) AS max, count(*)::int AS count,
+                      (count(*) FILTER (WHERE calibration_status IN ('pending', 'missing', 'expired')))::int AS uncalibrated_count
+                 FROM r
                 GROUP BY 1, 2
                 ORDER BY 1, 2
                 LIMIT ${limit}`,
@@ -200,5 +277,6 @@ export async function readingSeries(
     avg: Number(r.avg).toFixed(4).replace(/\.?0+$/, ''),
     max: String(r.max),
     count: Number(r.count),
+    uncalibrated_count: Number(r.uncalibrated_count),
   }));
 }

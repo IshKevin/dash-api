@@ -1,4 +1,5 @@
 -- COPY of pwallet-engine src/pwallet_engine/migrations/0001_telemetry_and_processing.sql
+-- followed by 0002_calibration_rules_media.sql (HARDWARE_READINESS_BUILD.md §1.2),
 -- used by test/iot.test.ts to create the engine's tables in the dash-api test database.
 -- Keep in sync when the engine schema changes.
 -- pwallet-engine owns the "telemetry" and "processing" schemas.
@@ -149,3 +150,53 @@ CREATE TABLE processing.outbox_event (
     CONSTRAINT outbox_event_event_id_key UNIQUE (event_id)
 );
 CREATE INDEX outbox_event_pending_idx ON processing.outbox_event (occurred_at) WHERE consumed_at IS NULL;
+
+-- ── COPY of 0002_calibration_rules_media.sql ─────────────────────────────────
+-- Calibration, rules/alerts, sequence gaps and media retention bookkeeping.
+-- Contract: docs/HARDWARE_READINESS_BUILD.md §1.2. Do not edit once applied.
+
+-- Calibrated value beside the raw one; raw_value is never overwritten.
+-- 'not_required' = health metric (about the device, not the farm).
+ALTER TABLE telemetry.reading
+    ADD COLUMN calibrated_value   numeric,
+    ADD COLUMN calibration_status text NOT NULL DEFAULT 'pending'
+        CHECK (calibration_status IN ('pending','applied','missing','expired','not_required')),
+    ADD COLUMN calibration_id     text,
+    ADD COLUMN calibrated_at      timestamptz;
+UPDATE telemetry.reading SET calibration_status = 'not_required' WHERE kind = 'health';
+CREATE INDEX reading_calibration_pending_idx ON telemetry.reading (received_at) WHERE calibration_status = 'pending';
+
+-- Sequence-gap counters (packet loss), refreshed every 15 minutes.
+ALTER TABLE telemetry.device_state
+    ADD COLUMN seq_expected_24h int,
+    ADD COLUMN seq_received_24h int,
+    ADD COLUMN gaps_evaluated_at timestamptz;
+
+-- Alerts raised by the rules pass. At most one open alert per (rule family, device, probe).
+CREATE TABLE processing.alert (
+    id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    rule_id           text NOT NULL,
+    rule_key          text NOT NULL,
+    rule_version      int  NOT NULL,
+    rule_type         text NOT NULL,
+    device_id         text NOT NULL,
+    farm_id           text NOT NULL,
+    metric            text NOT NULL,
+    probe             text NOT NULL DEFAULT '',
+    priority          text NOT NULL,
+    status            text NOT NULL CHECK (status IN ('open','cleared')),
+    opened_at         timestamptz NOT NULL,
+    cleared_at        timestamptz,
+    last_evaluated_at timestamptz NOT NULL,
+    input_event_ids   uuid[] NOT NULL DEFAULT '{}',
+    detail_json       jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE UNIQUE INDEX alert_one_open_idx ON processing.alert (rule_key, device_id, probe) WHERE status = 'open';
+CREATE INDEX alert_farm_idx ON processing.alert (farm_id, opened_at DESC);
+
+-- Assets whose objects the retention pass already deleted (so it never repeats before dash-api consumes the event).
+CREATE TABLE processing.retention_done (
+    asset_id   text PRIMARY KEY,
+    deleted_at timestamptz NOT NULL DEFAULT now(),
+    keys       text[] NOT NULL DEFAULT '{}'
+);

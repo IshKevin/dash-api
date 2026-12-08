@@ -32,7 +32,20 @@ interface EnvironmentConfig {
   BCRYPT_ROUNDS: number;
   ACCESS_KEY_EXPIRY_DAYS: number;
   QR_CODE_EXPIRY_DAYS: number;
+  MEDIA_CREDENTIALS_KEY: string | undefined;
+  CAMERA_OFFLINE_AFTER_S: number;
+  MEDIA_MAX_BYTES: number;
+  MEDIA_PART_SIZE: number;
+  MEDIA_UPLOAD_SESSION_TTL_H: number;
+  MEDIA_SYNC_VERIFY_MAX_BYTES: number;
+  MEDIA_STREAM_TOKEN_TTL_S: number;
+  EDGE_SIGNATURE_MAX_SKEW_S: number;
 }
+
+const int = (name: string, fallback: number, min: number, max: number): number => {
+  const n = Number(process.env[name]);
+  return process.env[name] && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
+};
 
 function legacyMinioEndpoint(): string | undefined {
   if (!process.env.MINIO_ENDPOINT) return undefined;
@@ -79,6 +92,23 @@ const validateEnvironment = (): EnvironmentConfig => {
     BCRYPT_ROUNDS: parseInt(process.env.BCRYPT_ROUNDS || '12', 10),
     ACCESS_KEY_EXPIRY_DAYS: parseInt(process.env.ACCESS_KEY_EXPIRY_DAYS || '30', 10),
     QR_CODE_EXPIRY_DAYS: parseInt(process.env.QR_CODE_EXPIRY_DAYS || '7', 10),
+    // ── Media plane (cameras, NVRs, drones) ──
+    // base64 of 32 random bytes (openssl rand -base64 32): encrypts camera/NVR
+    // stream URLs and credentials and pilot licence references (AES-256-GCM).
+    MEDIA_CREDENTIALS_KEY: process.env.MEDIA_CREDENTIALS_KEY || undefined,
+    // An active camera with no edge heartbeat for this long is marked offline.
+    CAMERA_OFFLINE_AFTER_S: int('CAMERA_OFFLINE_AFTER_S', 1800, 60, 7 * 86400),
+    // Largest accepted upload (same default as the engine's MEDIA_MAX_BYTES).
+    MEDIA_MAX_BYTES: int('MEDIA_MAX_BYTES', 4 * 1024 ** 3, 1024, 64 * 1024 ** 3),
+    // Resumable-upload part size (S3 multipart: >= 5 MiB except the last part).
+    MEDIA_PART_SIZE: int('MEDIA_PART_SIZE', 8 * 1024 * 1024, 5 * 1024 * 1024, 64 * 1024 * 1024),
+    MEDIA_UPLOAD_SESSION_TTL_H: int('MEDIA_UPLOAD_SESSION_TTL_H', 24, 1, 24 * 14),
+    // Uploads up to this size have their SHA-256 checked when completed (else only by the engine).
+    MEDIA_SYNC_VERIFY_MAX_BYTES: int('MEDIA_SYNC_VERIFY_MAX_BYTES', 64 * 1024 * 1024, 0, 1024 ** 3),
+    // Signed playback URL lifetime (capped at 5 minutes).
+    MEDIA_STREAM_TOKEN_TTL_S: int('MEDIA_STREAM_TOKEN_TTL_S', 300, 10, 300),
+    // Edge API (gateway-signed): allowed clock skew, same as the engine.
+    EDGE_SIGNATURE_MAX_SKEW_S: int('EDGE_SIGNATURE_MAX_SKEW_S', 300, 30, 3600),
   };
 
   const requiredVars = ['JWT_SECRET', 'DATABASE_URL'];

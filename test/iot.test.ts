@@ -1,32 +1,14 @@
 import { expect } from 'chai';
 import { describe, it, before, after } from 'mocha';
-import fs from 'fs';
-import path from 'path';
 import request from 'supertest';
 import app from '../src/server';
 import { prisma } from '../src/lib/prisma';
 import { consumeEngineEvents } from '../src/jobs/engineEventsJob';
 import { normalizePublicKey, keyFingerprint } from '../src/routes/iot';
+import { ensureEngineSchema } from './helpers/engineSchema';
 
 // 32-byte Ed25519 public key (any 32 bytes are accepted by the registry).
 const PUBLIC_KEY = Buffer.alloc(32, 7).toString('base64');
-
-async function ensureEngineSchema() {
-  const [{ exists }] = await prisma.$queryRawUnsafe<{ exists: boolean }[]>(
-    "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'telemetry') AS exists"
-  );
-  if (exists) return;
-  const sql = fs.readFileSync(path.join(__dirname, 'fixtures', 'engine_schema.sql'), 'utf8');
-  // Strip comments, then run statement by statement (Prisma runs one per call).
-  const statements = sql
-    .split('\n')
-    .filter((l) => !l.trim().startsWith('--'))
-    .join('\n')
-    .split(';')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const s of statements) await prisma.$executeRawUnsafe(s);
-}
 
 describe('Smart Farm IoT registry, telemetry reads and engine events', function () {
   this.timeout(30000);
@@ -203,8 +185,10 @@ describe('Smart Farm IoT registry, telemetry reads and engine events', function 
   });
 
   it('accepts the installation after the commissioning sample', async () => {
-    const res = await request(app).post(`/api/iot/devices/${deviceId}/activate`).set(auth(adminToken));
-    expect(res.status).to.equal(200);
+    const res = await request(app).post(`/api/iot/devices/${deviceId}/activate`).set(auth(adminToken))
+      .send({ calibration_waived_reason: 'Factory-calibrated test station' });
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    expect(res.body.data.calibration_waived_reason).to.equal('Factory-calibrated test station');
     expect(res.body.data.status).to.equal('active');
     expect(res.body.data.activated_by).to.equal(adminId);
   });

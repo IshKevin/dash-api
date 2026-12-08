@@ -176,6 +176,12 @@ enum RelatedEntityType {
   system
   iot_device
   iot_gateway
+  iot_alert
+  camera
+  nvr
+  media_asset
+  security_event
+  drone_mission
 }
 
 enum StockHistoryReason {
@@ -290,65 +296,66 @@ enum VisitStatus {
 // ─── Models ───────────────────────────────────────────────────────────────────
 
 model User {
-  id            String     @id @default(uuid())
-  email         String     @unique
-  password      String
-  full_name     String
-  phone         String?
-  role          UserRole   @default(farmer)
-  status        UserStatus @default(active)
+  id                    String     @id @default(uuid())
+  email                 String     @unique
+  password              String
+  full_name             String
+  phone                 String?
+  role                  UserRole   @default(farmer)
+  status                UserStatus @default(active)
   /// True once the user has set their own login credentials via POST /api/auth/verify-phone (or self-registered). Admin-created accounts start false so that flow can claim them exactly once.
-  credentials_claimed Boolean @default(false)
+  credentials_claimed   Boolean    @default(false)
   /// Embedded profile object (age, gender, location, farm_details, etc.)
-  profile       Json?
-  qr_code_token String?    @unique
+  profile               Json?
+  qr_code_token         String?    @unique
   /// Last time an activation-invite SMS was sent (bulk-imported farmers)
   activation_invited_at DateTime?
-  created_at    DateTime   @default(now())
-  updated_at    DateTime   @updatedAt
+  created_at            DateTime   @default(now())
+  updated_at            DateTime   @updatedAt
 
-  access_keys                AccessKey[]
-  notifications              Notification[]
-  farms                      Farm[]
-  service_requests_as_farmer ServiceRequest[]  @relation("FarmerRequests")
-  service_requests_as_agent  ServiceRequest[]  @relation("AgentRequests")
-  farmer_profile             FarmerProfile?
-  agent_profile              AgentProfile?
-  reports_as_agent           Report[]          @relation("AgentReports")
-  stock_history_created      StockHistory[]
-  shops_created              Shop[]            @relation("ShopCreator")
-  shop_managed               Shop?             @relation("ShopManager")
-  transactions_as_payer      Transaction[]     @relation("PayerTransactions")
-  transactions_as_payee      Transaction[]     @relation("PayeeTransactions")
-  cart                       Cart?
-  farm_visits_as_agent       FarmVisit[]          @relation("VisitAgent")
-  tree_records_recorded      TreeRecord[]         @relation("TreeRecordRecorder")
-  tree_diseases_reported     TreeDisease[]        @relation("TreeDiseaseReporter")
-  disease_cases_reported     DiseaseCase[]        @relation("DiseaseCaseReporter")
-  outbreaks_reported         DiseaseOutbreak[]    @relation("OutbreakReporter")
-  forecasts_created          HarvestForecast[]    @relation("ForecastCreator")
-  purchase_orders_created    PurchaseOrder[]      @relation("POCreator")
-  orders_placed              Order[]              @relation("OrderPlacedBy")
-  purchase_orders_approved   PurchaseOrder[]      @relation("POApprover")
-  goods_receipts             GoodsReceipt[]       @relation("GoodsReceiver")
-  training_authored          TrainingContent[]    @relation("ContentAuthor")
-  content_accesses           ContentAccess[]      @relation("ContentAccessUser")
-  system_settings_updated    SystemSetting[]      @relation("SettingUpdater")
-  qr_activities              QRActivity[]
-  password_reset_tokens      PasswordResetToken[]
-  supplier_evaluations       SupplierEvaluation[] @relation("SupplierEvaluator")
-  pending_farmers_created    PendingFarmer[]       @relation("PendingFarmerCreator")
-  pending_farmer_approved    PendingFarmer?        @relation("PendingFarmerApprovedUser")
-  documents_owned            Document[]            @relation("DocumentOwner")
-  signatures_made            Signature[]           @relation("SignatureSigner")
-  market_prices_recorded     MarketPrice[]         @relation("MarketPriceRecorder")
-  harvest_lots               HarvestLot[]          @relation("HarvestLotFarmer")
-  harvest_lots_verified      HarvestLot[]          @relation("HarvestLotVerifier")
-  survey_imports             SurveyImportBatch[]   @relation("SurveyImportCreator")
-  surveys                    FarmSurvey[]          @relation("SurveyFarmer")
-  opportunities_created      Opportunity[]         @relation("OpportunityCreator")
-  opportunity_interests      OpportunityInterest[] @relation("OpportunityInterestFarmer")
-  service_requests_made_on_behalf ServiceRequest[] @relation("RequestsMadeOnBehalf")
+  access_keys                     AccessKey[]
+  notifications                   Notification[]
+  farms                           Farm[]
+  service_requests_as_farmer      ServiceRequest[]      @relation("FarmerRequests")
+  service_requests_as_agent       ServiceRequest[]      @relation("AgentRequests")
+  farmer_profile                  FarmerProfile?
+  agent_profile                   AgentProfile?
+  reports_as_agent                Report[]              @relation("AgentReports")
+  stock_history_created           StockHistory[]
+  shops_created                   Shop[]                @relation("ShopCreator")
+  shop_managed                    Shop?                 @relation("ShopManager")
+  transactions_as_payer           Transaction[]         @relation("PayerTransactions")
+  transactions_as_payee           Transaction[]         @relation("PayeeTransactions")
+  cart                            Cart?
+  farm_visits_as_agent            FarmVisit[]           @relation("VisitAgent")
+  tree_records_recorded           TreeRecord[]          @relation("TreeRecordRecorder")
+  tree_diseases_reported          TreeDisease[]         @relation("TreeDiseaseReporter")
+  disease_cases_reported          DiseaseCase[]         @relation("DiseaseCaseReporter")
+  outbreaks_reported              DiseaseOutbreak[]     @relation("OutbreakReporter")
+  forecasts_created               HarvestForecast[]     @relation("ForecastCreator")
+  purchase_orders_created         PurchaseOrder[]       @relation("POCreator")
+  orders_placed                   Order[]               @relation("OrderPlacedBy")
+  purchase_orders_approved        PurchaseOrder[]       @relation("POApprover")
+  goods_receipts                  GoodsReceipt[]        @relation("GoodsReceiver")
+  training_authored               TrainingContent[]     @relation("ContentAuthor")
+  content_accesses                ContentAccess[]       @relation("ContentAccessUser")
+  system_settings_updated         SystemSetting[]       @relation("SettingUpdater")
+  qr_activities                   QRActivity[]
+  password_reset_tokens           PasswordResetToken[]
+  supplier_evaluations            SupplierEvaluation[]  @relation("SupplierEvaluator")
+  pending_farmers_created         PendingFarmer[]       @relation("PendingFarmerCreator")
+  pending_farmer_approved         PendingFarmer?        @relation("PendingFarmerApprovedUser")
+  documents_owned                 Document[]            @relation("DocumentOwner")
+  signatures_made                 Signature[]           @relation("SignatureSigner")
+  market_prices_recorded          MarketPrice[]         @relation("MarketPriceRecorder")
+  harvest_lots                    HarvestLot[]          @relation("HarvestLotFarmer")
+  harvest_lots_verified           HarvestLot[]          @relation("HarvestLotVerifier")
+  survey_imports                  SurveyImportBatch[]   @relation("SurveyImportCreator")
+  surveys                         FarmSurvey[]          @relation("SurveyFarmer")
+  opportunities_created           Opportunity[]         @relation("OpportunityCreator")
+  opportunity_interests           OpportunityInterest[] @relation("OpportunityInterestFarmer")
+  service_requests_made_on_behalf ServiceRequest[]      @relation("RequestsMadeOnBehalf")
+  drone_pilot                     DronePilot?           @relation("DronePilotUser")
 
   @@index([role, status])
   @@index([created_at])
@@ -356,29 +363,29 @@ model User {
 }
 
 model Product {
-  id            String          @id @default(uuid())
-  name          String
-  category      ProductCategory
-  description   String?
-  price         Float
-  quantity      Int             @default(0)
-  unit          ProductUnit
-  supplier_id   String
-  status        ProductStatus   @default(available)
-  harvest_date  DateTime?
-  expiry_date   DateTime?
-  sku           String?         @unique
-  brand         String?
-  images        String[]
+  id             String          @id @default(uuid())
+  name           String
+  category       ProductCategory
+  description    String?
+  price          Float
+  quantity       Int             @default(0)
+  unit           ProductUnit
+  supplier_id    String
+  status         ProductStatus   @default(available)
+  harvest_date   DateTime?
+  expiry_date    DateTime?
+  sku            String?         @unique
+  brand          String?
+  images         String[]
   specifications Json?
-  variety       String?
-  min_stock     Int?            @default(10)
-  cost          Float?
-  source_type   String?         @default("manual")
-  created_at    DateTime        @default(now())
-  updated_at    DateTime        @updatedAt
+  variety        String?
+  min_stock      Int?            @default(10)
+  cost           Float?
+  source_type    String?         @default("manual")
+  created_at     DateTime        @default(now())
+  updated_at     DateTime        @updatedAt
 
-  supplier      Supplier        @relation(fields: [supplier_id], references: [id])
+  supplier      Supplier            @relation(fields: [supplier_id], references: [id])
   stock_history StockHistory[]
   order_items   OrderItem[]
   cart_items    CartItem[]
@@ -418,9 +425,9 @@ model Supplier {
   created_at        DateTime         @default(now())
   updated_at        DateTime         @updatedAt
 
-  products          Product[]
-  purchase_orders   PurchaseOrder[]
-  evaluations       SupplierEvaluation[]
+  products        Product[]
+  purchase_orders PurchaseOrder[]
+  evaluations     SupplierEvaluation[]
 
   @@index([category, status])
   @@index([rating])
@@ -452,8 +459,8 @@ model Customer {
   created_at      DateTime       @default(now())
   updated_at      DateTime       @updatedAt
 
-  shop            Shop?          @relation(fields: [shop_id], references: [id])
-  orders          Order[]
+  shop   Shop?   @relation(fields: [shop_id], references: [id])
+  orders Order[]
 
   @@index([shop_id, status])
   @@index([total_spent])
@@ -485,10 +492,10 @@ model Order {
   created_at             DateTime      @default(now())
   updated_at             DateTime      @updatedAt
 
-  customer               Customer      @relation(fields: [customer_id], references: [id])
-  placer                 User?         @relation("OrderPlacedBy", fields: [placed_by], references: [id], onDelete: SetNull)
-  items                  OrderItem[]
-  transactions           Transaction[]
+  customer     Customer      @relation(fields: [customer_id], references: [id])
+  placer       User?         @relation("OrderPlacedBy", fields: [placed_by], references: [id], onDelete: SetNull)
+  items        OrderItem[]
+  transactions Transaction[]
 
   @@index([customer_id, status])
   @@index([status, payment_status])
@@ -497,7 +504,7 @@ model Order {
 }
 
 model OrderItem {
-  id           String  @id @default(uuid())
+  id           String @id @default(uuid())
   order_id     String
   product_id   String
   product_name String
@@ -505,8 +512,8 @@ model OrderItem {
   quantity     Int
   total_price  Float
 
-  order        Order   @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  product      Product @relation(fields: [product_id], references: [id])
+  order   Order   @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [product_id], references: [id])
 
   @@index([order_id])
   @@index([product_id])
@@ -532,10 +539,10 @@ model Transaction {
   created_at         DateTime          @default(now())
   updated_at         DateTime          @updatedAt
 
-  payer              User              @relation("PayerTransactions", fields: [payer_id], references: [id])
-  payee              User              @relation("PayeeTransactions", fields: [payee_id], references: [id])
-  order              Order?            @relation(fields: [order_id], references: [id])
-  service_request    ServiceRequest?   @relation(fields: [service_request_id], references: [id])
+  payer           User            @relation("PayerTransactions", fields: [payer_id], references: [id])
+  payee           User            @relation("PayeeTransactions", fields: [payee_id], references: [id])
+  order           Order?          @relation(fields: [order_id], references: [id])
+  service_request ServiceRequest? @relation(fields: [service_request_id], references: [id])
 
   @@index([payer_id, status])
   @@index([payee_id, status])
@@ -544,52 +551,52 @@ model Transaction {
 }
 
 model Shop {
-  id           String     @id @default(uuid())
-  shop_number  Int        @unique @default(autoincrement())
-  shopName     String
-  description  String
-  province     String
-  district     String
-  ownerName    String
-  ownerEmail   String
-  ownerPhone   String
-  can_sell     Boolean    @default(true)
-  balance      Float      @default(0)
-  created_by   String
-  manager_id   String?    @unique
-  created_at   DateTime   @default(now())
-  updated_at   DateTime   @updatedAt
+  id          String   @id @default(uuid())
+  shop_number Int      @unique @default(autoincrement())
+  shopName    String
+  description String
+  province    String
+  district    String
+  ownerName   String
+  ownerEmail  String
+  ownerPhone  String
+  can_sell    Boolean  @default(true)
+  balance     Float    @default(0)
+  created_by  String
+  manager_id  String?  @unique
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
 
-  creator      User       @relation("ShopCreator", fields: [created_by], references: [id])
-  manager      User?      @relation("ShopManager", fields: [manager_id], references: [id])
-  customers    Customer[]
+  creator         User            @relation("ShopCreator", fields: [created_by], references: [id])
+  manager         User?           @relation("ShopManager", fields: [manager_id], references: [id])
+  customers       Customer[]
   purchase_orders PurchaseOrder[]
 
   @@index([created_by])
 }
 
 model Farm {
-  id               String     @id @default(uuid())
-  farmName         String
-  farmerName       String
-  farmer_id        String
+  id                String     @id @default(uuid())
+  farmName          String
+  farmerName        String
+  farmer_id         String
   /// FarmLocation: {province, district, sector, cell, village, coordinates}
-  location         Json
-  crop_type        String     @default("avocado")
-  farm_size        Float
-  tree_count       Int
-  varieties        String[]
-  planting_date    DateTime
-  expected_harvest DateTime?
-  status           FarmStatus @default(planted)
-  organic_certified Boolean   @default(false)
+  location          Json
+  crop_type         String     @default("avocado")
+  farm_size         Float
+  tree_count        Int
+  varieties         String[]
+  planting_date     DateTime
+  expected_harvest  DateTime?
+  status            FarmStatus @default(planted)
+  organic_certified Boolean    @default(false)
   irrigation_system String?
-  soil_type        String?
-  notes            String?
-  created_at       DateTime   @default(now())
-  updated_at       DateTime   @updatedAt
+  soil_type         String?
+  notes             String?
+  created_at        DateTime   @default(now())
+  updated_at        DateTime   @updatedAt
 
-  farmer           User       @relation(fields: [farmer_id], references: [id])
+  farmer           User              @relation(fields: [farmer_id], references: [id])
   latitude         Float?
   longitude        Float?
   archived_at      DateTime?
@@ -603,6 +610,14 @@ model Farm {
   service_requests ServiceRequest[]
   iot_gateways     IotGateway[]
   iot_devices      IotDevice[]
+  iot_alert_rules  IotAlertRule[]
+  iot_alerts       IotAlert[]
+  iot_maintenance  IotMaintenance[]
+  cameras          Camera[]
+  nvrs             Nvr[]
+  media_assets     MediaAsset[]
+  security_events  SecurityEvent[]
+  drone_missions   DroneMission[]
 
   // Land parcel (Rwanda land registry). UPI = Unique Parcel Identifier,
   // e.g. 5/01/02/03/1234 (province/district/sector/cell/parcel).
@@ -678,17 +693,19 @@ model ServiceRequest {
   created_at              DateTime        @default(now())
   updated_at              DateTime        @updatedAt
 
-  farmer                  User            @relation("FarmerRequests", fields: [farmer_id], references: [id])
-  agent                   User?           @relation("AgentRequests", fields: [agent_id], references: [id])
-  transactions            Transaction[]
-  documents               Document[]
+  farmer          User            @relation("FarmerRequests", fields: [farmer_id], references: [id])
+  agent           User?           @relation("AgentRequests", fields: [agent_id], references: [id])
+  transactions    Transaction[]
+  documents       Document[]
+  iot_alerts      IotAlert[]
+  security_events SecurityEvent[]
+  drone_findings  DroneFinding[]
 
   @@index([farmer_id, status])
   @@index([agent_id, status])
   @@index([service_type, status])
   @@index([created_at])
   @@index([is_escalated, due_date])
-
   @@index([requested_by])
   @@index([farm_id])
 }
@@ -709,26 +726,26 @@ enum DocumentStatus {
 }
 
 model Document {
-  id                 String          @id @default(uuid())
+  id                 String         @id @default(uuid())
   owner_id           String
   type               DocumentType
-  status             DocumentStatus  @default(generated)
+  status             DocumentStatus @default(generated)
   service_request_id String?
   file_url           String
   file_key           String
   mimetype           String
-  version            Int             @default(1)
+  version            Int            @default(1)
   uploaded_by        String?
   rejection_reason   String?
-  signature_id       String?         @unique
+  signature_id       String?        @unique
   /// Document-type-specific extras, e.g. {template: 'ipm_v1'}
   metadata           Json?
-  created_at         DateTime        @default(now())
-  updated_at         DateTime        @updatedAt
+  created_at         DateTime       @default(now())
+  updated_at         DateTime       @updatedAt
 
-  owner              User            @relation("DocumentOwner", fields: [owner_id], references: [id])
-  service_request    ServiceRequest? @relation(fields: [service_request_id], references: [id])
-  signature          Signature?      @relation(fields: [signature_id], references: [id])
+  owner           User            @relation("DocumentOwner", fields: [owner_id], references: [id])
+  service_request ServiceRequest? @relation(fields: [service_request_id], references: [id])
+  signature       Signature?      @relation(fields: [signature_id], references: [id])
 
   @@index([owner_id, type])
   @@index([service_request_id])
@@ -736,16 +753,16 @@ model Document {
 }
 
 model Signature {
-  id           String    @id @default(uuid())
-  reference_id String    @unique
+  id           String   @id @default(uuid())
+  reference_id String   @unique
   signer_id    String
   image_url    String
   image_key    String
   ip_address   String?
-  captured_at  DateTime  @default(now())
+  captured_at  DateTime @default(now())
 
-  signer       User      @relation("SignatureSigner", fields: [signer_id], references: [id])
-  document     Document?
+  signer   User      @relation("SignatureSigner", fields: [signer_id], references: [id])
+  document Document?
 
   @@index([signer_id])
 }
@@ -759,7 +776,7 @@ model AccessKey {
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
-  user       User     @relation(fields: [user_id], references: [id])
+  user User @relation(fields: [user_id], references: [id])
 
   @@index([user_id])
   @@index([access_key, is_used, expires_at])
@@ -782,7 +799,7 @@ model Notification {
   sms_error           String?
   created_at          DateTime           @default(now())
 
-  recipient           User               @relation(fields: [recipient_id], references: [id])
+  recipient User @relation(fields: [recipient_id], references: [id])
 
   @@index([recipient_id, is_read])
   @@index([created_at])
@@ -811,8 +828,8 @@ model StockHistory {
   created_by        String?
   created_at        DateTime           @default(now())
 
-  product           Product            @relation(fields: [product_id], references: [id])
-  creator           User?              @relation(fields: [created_by], references: [id])
+  product Product @relation(fields: [product_id], references: [id])
+  creator User?   @relation(fields: [created_by], references: [id])
 
   @@index([product_id])
   @@index([created_at])
@@ -838,7 +855,7 @@ model Report {
   created_at      DateTime       @default(now())
   updated_at      DateTime       @updatedAt
 
-  agent           User           @relation("AgentReports", fields: [agent_id], references: [id])
+  agent User @relation("AgentReports", fields: [agent_id], references: [id])
 
   @@index([agent_id, status])
   @@index([farmer_id, status])
@@ -872,7 +889,7 @@ model AgentProfile {
   created_at        DateTime @default(now())
   updated_at        DateTime @updatedAt
 
-  user              User     @relation(fields: [user_id], references: [id])
+  user User @relation(fields: [user_id], references: [id])
 
   @@index([agentId])
   @@index([province])
@@ -908,7 +925,7 @@ model FarmerProfile {
   created_at       DateTime        @default(now())
   updated_at       DateTime        @updatedAt
 
-  user             User            @relation(fields: [user_id], references: [id])
+  user                User                     @relation(fields: [user_id], references: [id])
   verification_status FarmerVerificationStatus @default(pending)
 
   /// Membership card: printed as ASR-000123. Valid for one year; renewed by an admin or the farmer's VBA.
@@ -933,14 +950,14 @@ model Province {
 }
 
 model District {
-  id          String    @id @default(uuid())
+  id          String   @id @default(uuid())
   name        String
   code        String?
   province_id String
-  province    Province  @relation(fields: [province_id], references: [id])
+  province    Province @relation(fields: [province_id], references: [id])
   sectors     Sector[]
-  created_at  DateTime  @default(now())
-  updated_at  DateTime  @updatedAt
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
 
   @@unique([name, province_id])
 }
@@ -1288,13 +1305,13 @@ model FarmVisit {
 // ── Epic 3: QR Activity Tracking ────────────────────────────────────────────
 
 model QRActivity {
-  id          String   @id @default(uuid())
-  user_id     String
-  user        User     @relation(fields: [user_id], references: [id])
-  action      String
-  scanned_by  String?
-  ip_address  String?
-  created_at  DateTime @default(now())
+  id         String   @id @default(uuid())
+  user_id    String
+  user       User     @relation(fields: [user_id], references: [id])
+  action     String
+  scanned_by String?
+  ip_address String?
+  created_at DateTime @default(now())
 
   @@index([user_id])
 }
@@ -1418,35 +1435,35 @@ enum HarvestLotStatus {
 }
 
 model HarvestLot {
-  id              String           @id @default(uuid())
-  lot_code        String           @unique
-  farm_id         String
-  farm            Farm             @relation(fields: [farm_id], references: [id])
-  farmer_id       String
-  farmer          User             @relation("HarvestLotFarmer", fields: [farmer_id], references: [id])
-  variety         String           @default("Hass")
-  harvest_date    DateTime
-  quantity_kg     Float
-  crates          Int?
-  grade           ProduceGrade     @default(grade_a)
+  id               String           @id @default(uuid())
+  lot_code         String           @unique
+  farm_id          String
+  farm             Farm             @relation(fields: [farm_id], references: [id])
+  farmer_id        String
+  farmer           User             @relation("HarvestLotFarmer", fields: [farmer_id], references: [id])
+  variety          String           @default("Hass")
+  harvest_date     DateTime
+  quantity_kg      Float
+  crates           Int?
+  grade            ProduceGrade     @default(grade_a)
   /// Dry matter % (maturity indicator). Hass export typically needs >= 23%.
-  dry_matter_pct  Float?
-  maturity_passed Boolean?
-  status          HarvestLotStatus @default(recorded)
-  verified_by     String?
-  verifier        User?            @relation("HarvestLotVerifier", fields: [verified_by], references: [id])
-  verified_at     DateTime?
+  dry_matter_pct   Float?
+  maturity_passed  Boolean?
+  status           HarvestLotStatus @default(recorded)
+  verified_by      String?
+  verifier         User?            @relation("HarvestLotVerifier", fields: [verified_by], references: [id])
+  verified_at      DateTime?
   rejection_reason String?
-  buyer_name      String?
-  buyer_contact   String?
-  price_per_kg    Float?
-  total_value     Float?
-  sold_at         DateTime?
-  delivered_at    DateTime?
-  notes           String?
-  created_by      String?
-  created_at      DateTime         @default(now())
-  updated_at      DateTime         @updatedAt
+  buyer_name       String?
+  buyer_contact    String?
+  price_per_kg     Float?
+  total_value      Float?
+  sold_at          DateTime?
+  delivered_at     DateTime?
+  notes            String?
+  created_by       String?
+  created_at       DateTime         @default(now())
+  updated_at       DateTime         @updatedAt
 
   @@index([farmer_id, status])
   @@index([farm_id])
@@ -1467,109 +1484,109 @@ enum SurveyImportStatus {
 }
 
 model SurveyImportBatch {
-  id            String             @id @default(uuid())
-  file_name     String
-  status        SurveyImportStatus @default(previewed)
-  total_rows    Int                @default(0)
-  valid_rows    Int                @default(0)
-  error_rows    Int                @default(0)
+  id           String             @id @default(uuid())
+  file_name    String
+  status       SurveyImportStatus @default(previewed)
+  total_rows   Int                @default(0)
+  valid_rows   Int                @default(0)
+  error_rows   Int                @default(0)
   /// Parsed + validated rows: [{ row_number, data, errors[], warnings[], match }]
-  rows          Json
+  rows         Json
   /// 'survey' = field survey (one FarmSurvey per row) | 'register' = member list (accounts + farms only)
-  kind          String             @default("survey")
+  kind         String             @default("survey")
   /// Sheets read from the workbook: [{ name, rows, skipped_reason? }]
-  sheets        Json?
+  sheets       Json?
   /// Rows processed so far by the commit (index into `rows`); lets an interrupted commit resume
-  progress      Int                @default(0)
+  progress     Int                @default(0)
   /// Commit result: { created_farmers, linked_farmers, created_farms, surveys, failed: [...] }
-  result        Json?
-  created_by    String
-  creator       User               @relation("SurveyImportCreator", fields: [created_by], references: [id])
-  committed_at  DateTime?
-  created_at    DateTime           @default(now())
-  surveys       FarmSurvey[]
+  result       Json?
+  created_by   String
+  creator      User               @relation("SurveyImportCreator", fields: [created_by], references: [id])
+  committed_at DateTime?
+  created_at   DateTime           @default(now())
+  surveys      FarmSurvey[]
 
   @@index([created_at])
 }
 
 model FarmSurvey {
-  id                       String    @id @default(uuid())
-  batch_id                 String?
-  batch                    SurveyImportBatch? @relation(fields: [batch_id], references: [id], onDelete: SetNull)
-  row_number               Int?
-  farmer_id                String?
-  farmer                   User?     @relation("SurveyFarmer", fields: [farmer_id], references: [id], onDelete: SetNull)
-  farm_id                  String?
-  farm                     Farm?     @relation(fields: [farm_id], references: [id], onDelete: SetNull)
+  id         String             @id @default(uuid())
+  batch_id   String?
+  batch      SurveyImportBatch? @relation(fields: [batch_id], references: [id], onDelete: SetNull)
+  row_number Int?
+  farmer_id  String?
+  farmer     User?              @relation("SurveyFarmer", fields: [farmer_id], references: [id], onDelete: SetNull)
+  farm_id    String?
+  farm       Farm?              @relation(fields: [farm_id], references: [id], onDelete: SetNull)
 
   // Interview
-  survey_province          String?
-  survey_district          String?
-  enumerator_name          String?
-  enumerator_contact       String?
-  interview_date           DateTime?
-  consent                  Boolean?
+  survey_province    String?
+  survey_district    String?
+  enumerator_name    String?
+  enumerator_contact String?
+  interview_date     DateTime?
+  consent            Boolean?
 
   // Location
-  province                 String?
-  district                 String?
-  sector                   String?
-  cell                     String?
-  village                  String?
-  latitude                 Float?
-  longitude                Float?
+  province  String?
+  district  String?
+  sector    String?
+  cell      String?
+  village   String?
+  latitude  Float?
+  longitude Float?
 
   // Respondent / owner
-  respondent_name          String?
-  respondent_contact       String?
-  respondent_is_owner      Boolean?
-  respondent_role          String?
-  respondent_position      String?
-  owner_name               String?
-  farmer_contact           String?
-  sex                      String?
-  has_disability           Boolean?
-  date_of_birth            DateTime?
-  farmer_age               Int?
-  national_id              String?
-  land_owner               String?
+  respondent_name     String?
+  respondent_contact  String?
+  respondent_is_owner Boolean?
+  respondent_role     String?
+  respondent_position String?
+  owner_name          String?
+  farmer_contact      String?
+  sex                 String?
+  has_disability      Boolean?
+  date_of_birth       DateTime?
+  farmer_age          Int?
+  national_id         String?
+  land_owner          String?
 
   // Farm
-  farm_zoning              String?
-  tree_arrangement         String?
-  farm_area                Float?
-  seedling_sources         String[]
-  varieties                String[]
-  physical_tree_count      Int?
-  hass_trees               Int?
-  fuerte_trees             Int?
-  planting_date            DateTime?
+  farm_zoning         String?
+  tree_arrangement    String?
+  farm_area           Float?
+  seedling_sources    String[]
+  varieties           String[]
+  physical_tree_count Int?
+  hass_trees          Int?
+  fuerte_trees        Int?
+  planting_date       DateTime?
 
   // Production & market
-  ever_harvested           Boolean?
-  avocados_per_tree        Float?
-  fruits_per_tree_per_year Float?
-  total_tons               Float?
-  price_per_avocado        Float?
-  uses_fertilizer          Boolean?
-  fertilizer_types         String[]
-  uses_pesticides          Boolean?
-  pesticide_types          String[]
-  input_access             String[]
-  selling_channels         String[]
-  selling_site             String?
-  main_market_outlet       String?
-  production_info_access   String[]
-  market_info_access       String[]
-  uses_credit              Boolean?
-  credit_access            String[]
+  ever_harvested            Boolean?
+  avocados_per_tree         Float?
+  fruits_per_tree_per_year  Float?
+  total_tons                Float?
+  price_per_avocado         Float?
+  uses_fertilizer           Boolean?
+  fertilizer_types          String[]
+  uses_pesticides           Boolean?
+  pesticide_types           String[]
+  input_access              String[]
+  selling_channels          String[]
+  selling_site              String?
+  main_market_outlet        String?
+  production_info_access    String[]
+  market_info_access        String[]
+  uses_credit               Boolean?
+  credit_access             String[]
   aggregation_effectiveness String?
-  challenges               String?
+  challenges                String?
 
   /// Every original column, keyed by its spreadsheet header
-  raw                      Json
-  created_at               DateTime  @default(now())
-  updated_at               DateTime  @updatedAt
+  raw        Json
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@index([district])
   @@index([national_id])
@@ -1615,26 +1632,26 @@ enum FacilityType {
 }
 
 model Facility {
-  id          String       @id @default(uuid())
-  name        String
-  type        FacilityType
-  description String?
-  province    String
-  district    String
-  sector      String?
-  latitude    Float
-  longitude   Float
+  id            String       @id @default(uuid())
+  name          String
+  type          FacilityType
+  description   String?
+  province      String
+  district      String
+  sector        String?
+  latitude      Float
+  longitude     Float
   contact_name  String?
   contact_phone String?
   opening_hours String?
-  active      Boolean      @default(true)
+  active        Boolean      @default(true)
   /// 'manual' | 'osm' (imported from OpenStreetMap, ODbL — attribution required)
-  source      String       @default("manual")
+  source        String       @default("manual")
   /// e.g. 'osm:node/123456' — prevents importing the same place twice
-  external_id String?      @unique
-  created_by  String?
-  created_at  DateTime     @default(now())
-  updated_at  DateTime     @updatedAt
+  external_id   String?      @unique
+  created_by    String?
+  created_at    DateTime     @default(now())
+  updated_at    DateTime     @updatedAt
 
   @@index([type, active])
   @@index([district])
@@ -1664,28 +1681,28 @@ enum OpportunityStatus {
 }
 
 model Opportunity {
-  id              String            @id @default(uuid())
-  title           String
-  type            OpportunityType
-  description     String
-  organization    String?
+  id            String                @id @default(uuid())
+  title         String
+  type          OpportunityType
+  description   String
+  organization  String?
   /// null = nationwide
-  province        String?
-  district        String?
-  quantity_kg     Float?
-  price_per_kg    Float?
-  min_grade       ProduceGrade?
-  deadline        DateTime?
-  contact_name    String?
-  contact_phone   String?
-  contact_email   String?
-  link            String?
-  status          OpportunityStatus @default(open)
-  created_by      String
-  creator         User              @relation("OpportunityCreator", fields: [created_by], references: [id])
-  interests       OpportunityInterest[]
-  created_at      DateTime          @default(now())
-  updated_at      DateTime          @updatedAt
+  province      String?
+  district      String?
+  quantity_kg   Float?
+  price_per_kg  Float?
+  min_grade     ProduceGrade?
+  deadline      DateTime?
+  contact_name  String?
+  contact_phone String?
+  contact_email String?
+  link          String?
+  status        OpportunityStatus     @default(open)
+  created_by    String
+  creator       User                  @relation("OpportunityCreator", fields: [created_by], references: [id])
+  interests     OpportunityInterest[]
+  created_at    DateTime              @default(now())
+  updated_at    DateTime              @updatedAt
 
   @@index([status, deadline])
   @@index([district])
@@ -1744,40 +1761,755 @@ model IotGateway {
   created_at       DateTime         @default(now())
   updated_at       DateTime         @updatedAt
   devices          IotDevice[]
+  maintenance      IotMaintenance[]
+  cameras          Camera[]
+  nvrs             Nvr[]
 
   @@index([farm_id, status])
   @@map("iot_gateway")
 }
 
 model IotDevice {
-  id                      String          @id @default(uuid())
-  serial                  String          @unique
-  name                    String
+  id                        String           @id @default(uuid())
+  serial                    String           @unique
+  name                      String
   /// soil_station | weather_station | other
-  device_type             String          @default("soil_station")
-  farm_id                 String
-  farm                    Farm            @relation(fields: [farm_id], references: [id])
-  gateway_id              String
-  gateway                 IotGateway      @relation(fields: [gateway_id], references: [id])
+  device_type               String           @default("soil_station")
+  farm_id                   String
+  farm                      Farm             @relation(fields: [farm_id], references: [id])
+  gateway_id                String
+  gateway                   IotGateway       @relation(fields: [gateway_id], references: [id])
   /// Meshtastic/LoRa node id the gateway hears, e.g. "!a1b2c3d4"
-  mesh_node_id            String?
-  status                  IotDeviceStatus @default(commissioning)
-  report_interval_seconds Int             @default(900)
+  mesh_node_id              String?
+  status                    IotDeviceStatus  @default(commissioning)
+  report_interval_seconds   Int              @default(900)
   /// Battery alert threshold; null = no battery alerts
-  low_battery_mv          Int?            @default(3300)
-  zone_label              String?
-  latitude                Float?
-  longitude               Float?
-  activated_at            DateTime?
-  activated_by            String?
-  revoked_at              DateTime?
-  revoked_by              String?
-  revoked_reason          String?
-  created_by              String
-  created_at              DateTime        @default(now())
-  updated_at              DateTime        @updatedAt
+  low_battery_mv            Int?             @default(3300)
+  zone_label                String?
+  latitude                  Float?
+  longitude                 Float?
+  activated_at              DateTime?
+  activated_by              String?
+  revoked_at                DateTime?
+  revoked_by                String?
+  revoked_reason            String?
+  /// The device this one replaced (POST /api/iot/devices/:id/replace)
+  replaces_device_id        String?
+  replaces                  IotDevice?       @relation("IotDeviceReplacement", fields: [replaces_device_id], references: [id])
+  replaced_by               IotDevice[]      @relation("IotDeviceReplacement")
+  /// Why the device was activated without a calibration record
+  calibration_waived_reason String?
+  created_by                String
+  created_at                DateTime         @default(now())
+  updated_at                DateTime         @updatedAt
+  calibrations              IotCalibration[]
+  alerts                    IotAlert[]
+  maintenance               IotMaintenance[]
 
   @@unique([gateway_id, mesh_node_id])
   @@index([farm_id, status])
   @@map("iot_device")
+}
+
+/// Sensor calibration (CONTRACT, read by pwallet-engine): calibrated = raw * gain + offset.
+/// Rows are never edited; a new calibration is a new version.
+model IotCalibration {
+  id               String    @id @default(uuid())
+  device_id        String
+  device           IotDevice @relation(fields: [device_id], references: [id])
+  /// '' = applies to every probe of the device for this metric
+  probe            String    @default("")
+  /// engine metric name, e.g. soil_vwc
+  metric           String
+  /// 1,2,3… per (device_id, probe, metric)
+  version          Int
+  gain             Decimal   @default(1) @db.Decimal(14, 6)
+  offset           Decimal   @default(0) @db.Decimal(14, 6)
+  /// gravimetric_sample | reference_probe | lab | buffer_solution | factory | …
+  reference_method String
+  reference_value  Decimal?  @db.Decimal(14, 6)
+  raw_at_reference Decimal?  @db.Decimal(14, 6)
+  /// applies to readings with observed_at >= valid_from
+  valid_from       DateTime
+  /// readings observed at/after this are "expired"
+  expires_at       DateTime?
+  notes            String?
+  calibrated_by    String
+  created_at       DateTime  @default(now())
+
+  @@unique([device_id, probe, metric, version])
+  @@map("iot_calibration")
+}
+
+enum IotAlertRuleStatus {
+  draft
+  active
+  retired
+}
+
+enum IotAlertRuleType {
+  below
+  above
+  flatline
+  battery_runout
+}
+
+/// Alert rule (CONTRACT, evaluated by pwallet-engine). Edits of an active rule
+/// create a new draft version with the same rule_key; at most one active per rule_key.
+model IotAlertRule {
+  id           String             @id @default(uuid())
+  rule_key     String
+  version      Int
+  status       IotAlertRuleStatus @default(draft)
+  /// null = all farms
+  farm_id      String?
+  farm         Farm?              @relation(fields: [farm_id], references: [id], onDelete: Restrict)
+  /// null = all device types
+  device_type  String?
+  metric       String
+  /// null = every probe
+  probe        String?
+  rule_type    IotAlertRuleType
+  /// below/above: the limit; battery_runout: mV floor (null = device low_battery_mv)
+  threshold    Decimal?           @db.Decimal(14, 6)
+  consecutive  Int                @default(2)
+  /// flatline: hours of identical values; battery_runout: horizon
+  window_hours Int?
+  /// P1..P4
+  priority     String             @default("P2")
+  title        String
+  description  String?
+  approved_by  String?
+  approved_at  DateTime?
+  created_by   String
+  created_at   DateTime           @default(now())
+  updated_at   DateTime           @updatedAt
+
+  @@unique([rule_key, version])
+  @@index([status])
+  @@map("iot_alert_rule")
+}
+
+enum IotAlertStatus {
+  open
+  cleared
+}
+
+/// Alert raised by the engine rules pass (alert.raised.v1 / alert.cleared.v1). id = engine alert_id.
+model IotAlert {
+  id                 String          @id
+  farm_id            String
+  farm               Farm            @relation(fields: [farm_id], references: [id])
+  device_id          String
+  device             IotDevice       @relation(fields: [device_id], references: [id])
+  rule_id            String
+  rule_key           String
+  rule_version       Int
+  rule_type          String
+  metric             String
+  probe              String          @default("")
+  priority           String
+  title              String
+  /// threshold, values, input_event_ids, observed_at, evaluated_at, engine detail
+  detail             Json            @default("{}")
+  status             IotAlertStatus  @default(open)
+  opened_at          DateTime
+  cleared_at         DateTime?
+  acknowledged_by    String?
+  acknowledged_at    DateTime?
+  acknowledge_note   String?
+  service_request_id String?
+  service_request    ServiceRequest? @relation(fields: [service_request_id], references: [id])
+  created_at         DateTime        @default(now())
+  updated_at         DateTime        @updatedAt
+
+  @@index([farm_id, status, opened_at])
+  @@index([device_id, opened_at])
+  @@map("iot_alert")
+}
+
+enum IotMaintenanceType {
+  inspection
+  repair
+  battery_replacement
+  calibration
+  firmware_update
+  relocation
+  replacement
+  decommission
+  other
+}
+
+/// Maintenance log for IoT hardware. Append-only.
+model IotMaintenance {
+  id             String             @id @default(uuid())
+  farm_id        String
+  farm           Farm               @relation(fields: [farm_id], references: [id])
+  device_id      String?
+  device         IotDevice?         @relation(fields: [device_id], references: [id], onDelete: Restrict)
+  gateway_id     String?
+  gateway        IotGateway?        @relation(fields: [gateway_id], references: [id], onDelete: Restrict)
+  type           IotMaintenanceType
+  finding        String
+  action_taken   String?
+  performed_at   DateTime
+  next_action_at DateTime?
+  performed_by   String
+  created_at     DateTime           @default(now())
+
+  @@index([farm_id, performed_at])
+  @@index([device_id])
+  @@index([gateway_id])
+  @@map("iot_maintenance")
+}
+
+// ── Media plane: cameras, NVRs, uploads, derivatives, security events ──────
+// CONTRACT (docs/HARDWARE_READINESS_BUILD.md §2.1): media_asset and
+// media_derivative are read (never written) by pwallet-engine's media worker
+// and retention pass; enums are read with ::text.
+
+enum MediaKind {
+  video
+  image
+}
+
+enum MediaSourceType {
+  camera
+  nvr
+  drone
+  manual
+}
+
+enum MediaProcessingStatus {
+  uploading
+  stored
+  processing
+  ready
+  quarantined
+  retention_deleted
+}
+
+enum MediaRetentionClass {
+  standard
+  incident
+  archive
+}
+
+enum MediaUploadStatus {
+  uploading
+  completed
+  aborted
+  expired
+  failed
+}
+
+enum CameraStatus {
+  commissioning
+  active
+  offline
+  revoked
+}
+
+enum SecurityEventType {
+  motion
+  person
+  vehicle
+  animal
+  tamper
+  offline
+  other
+}
+
+enum SecurityEventStatus {
+  /// A detection: a suggested event, never an accusation.
+  suggested
+  confirmed
+  dismissed
+  escalated
+}
+
+model Nvr {
+  id                    String       @id @default(uuid())
+  serial                String       @unique
+  name                  String
+  vendor                String?
+  model                 String?
+  farm_id               String
+  farm                  Farm         @relation(fields: [farm_id], references: [id])
+  /// Farm gateway whose edge agent uploads for this NVR
+  gateway_id            String?
+  gateway               IotGateway?  @relation(fields: [gateway_id], references: [id])
+  /// AES-256-GCM (MEDIA_CREDENTIALS_KEY); write-only, never returned
+  endpoint_encrypted    String?
+  /// AES-256-GCM JSON {username,password}; write-only, never returned
+  credentials_encrypted String?
+  storage_capacity_gb   Float?
+  status                CameraStatus @default(commissioning)
+  last_seen_at          DateTime?
+  notes                 String?
+  revoked_at            DateTime?
+  revoked_by            String?
+  revoked_reason        String?
+  created_by            String
+  created_at            DateTime     @default(now())
+  updated_at            DateTime     @updatedAt
+  cameras               Camera[]
+
+  @@index([farm_id, status])
+  @@map("nvr")
+}
+
+model Camera {
+  id                    String          @id @default(uuid())
+  serial                String          @unique
+  name                  String
+  vendor                String?
+  model                 String?
+  /// onvif | rtsp | vendor | other
+  protocol              String          @default("onvif")
+  onvif_profile         String?
+  farm_id               String
+  farm                  Farm            @relation(fields: [farm_id], references: [id])
+  /// Farm gateway whose edge agent uploads for this camera
+  gateway_id            String?
+  gateway               IotGateway?     @relation(fields: [gateway_id], references: [id])
+  nvr_id                String?
+  nvr                   Nvr?            @relation(fields: [nvr_id], references: [id])
+  /// entrance | store | perimeter | field | nursery | packhouse | office | other
+  purpose_zone          String          @default("other")
+  zone_label            String?
+  /// continuous | motion | scheduled | snapshot | off
+  recording_mode        String          @default("motion")
+  snapshot_interval_s   Int?
+  retention_days        Int             @default(30)
+  latitude              Float?
+  longitude             Float?
+  /// AES-256-GCM (MEDIA_CREDENTIALS_KEY); write-only, never returned
+  stream_url_encrypted  String?
+  /// AES-256-GCM JSON {username,password}; write-only, never returned
+  credentials_encrypted String?
+  status                CameraStatus    @default(commissioning)
+  last_seen_at          DateTime?
+  /// From the latest edge heartbeat
+  recording             Boolean?
+  storage_free_gb       Float?
+  offline_since         DateTime?
+  notes                 String?
+  activated_at          DateTime?
+  activated_by          String?
+  revoked_at            DateTime?
+  revoked_by            String?
+  revoked_reason        String?
+  created_by            String
+  created_at            DateTime        @default(now())
+  updated_at            DateTime        @updatedAt
+  media_assets          MediaAsset[]
+  security_events       SecurityEvent[]
+
+  @@index([farm_id, status])
+  @@index([gateway_id])
+  @@index([status, last_seen_at])
+  @@map("camera")
+}
+
+/// CONTRACT (§2.1): uploaded media. Original bytes at original_key; the engine
+/// validates the checksum, makes derivatives and applies retention.
+model MediaAsset {
+  id                  String                @id @default(uuid())
+  farm_id             String
+  farm                Farm                  @relation(fields: [farm_id], references: [id])
+  kind                MediaKind
+  source_type         MediaSourceType
+  camera_id           String?
+  camera              Camera?               @relation(fields: [camera_id], references: [id])
+  mission_id          String?
+  mission             DroneMission?         @relation(fields: [mission_id], references: [id])
+  /// Server-generated: private/farms/{farmId}/media/{assetId}/original/{safeFilename}
+  original_key        String
+  original_filename   String
+  mimetype            String
+  size_bytes          BigInt
+  /// Lowercase hex declared by the uploader; verified by the engine (and at upload completion for small files)
+  checksum_sha256     String
+  processing_status   MediaProcessingStatus @default(uploading)
+  /// media.quarantined.v1 {reason, detail} or the upload-time checksum failure
+  processing_error    Json?
+  retention_class     MediaRetentionClass   @default(standard)
+  expires_at          DateTime?
+  deleted_at          DateTime?
+  capture_start       DateTime
+  capture_end         DateTime?
+  upload_started_at   DateTime              @default(now())
+  upload_completed_at DateTime?
+  /// Who uploaded: a user (uploaded_by) or a gateway edge agent (gateway_id)
+  uploaded_by         String?
+  gateway_id          String?
+  checksum_verified   Boolean               @default(false)
+  container           String?
+  codec               String?
+  duration_seconds    Float?
+  width               Int?
+  height              Int?
+  latitude            Float?
+  longitude           Float?
+  altitude_m          Float?
+  exif_captured_at    String?
+  processed_at        DateTime?
+  reprocess_count     Int                   @default(0)
+  created_at          DateTime              @default(now())
+  updated_at          DateTime              @updatedAt
+  derivatives         MediaDerivative[]
+  upload_session      MediaUploadSession?
+  access_log          MediaAccessLog[]
+  security_events     SecurityEvent[]
+  drone_findings      DroneFinding[]
+
+  @@index([farm_id, capture_start])
+  @@index([camera_id, capture_start])
+  @@index([mission_id])
+  @@index([processing_status])
+  @@index([expires_at])
+  @@map("media_asset")
+}
+
+/// CONTRACT (§2.1): derivatives written by dash-api from media.ready.v1.
+model MediaDerivative {
+  id              String     @id @default(uuid())
+  asset_id        String
+  asset           MediaAsset @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+  /// thumbnail | playback | low
+  type            String
+  object_key      String
+  mimetype        String
+  size_bytes      BigInt
+  width           Int?
+  height          Int?
+  checksum_sha256 String
+  created_at      DateTime   @default(now())
+
+  @@unique([asset_id, type])
+  @@map("media_derivative")
+}
+
+/// Resumable upload (S3 multipart). One per asset.
+model MediaUploadSession {
+  id           String            @id @default(uuid())
+  asset_id     String            @unique
+  asset        MediaAsset        @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+  uploader_id  String?
+  gateway_id   String?
+  status       MediaUploadStatus @default(uploading)
+  /// S3 multipart UploadId
+  s3_upload_id String
+  part_size    Int
+  part_count   Int
+  size_bytes   BigInt
+  expires_at   DateTime
+  completed_at DateTime?
+  created_at   DateTime          @default(now())
+  updated_at   DateTime          @updatedAt
+  parts        MediaUploadPart[]
+
+  @@index([status, expires_at])
+  @@map("media_upload_session")
+}
+
+model MediaUploadPart {
+  session_id  String
+  session     MediaUploadSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  part_number Int
+  size_bytes  Int
+  etag        String
+  sha256      String
+  received_at DateTime           @default(now())
+
+  @@id([session_id, part_number])
+  @@map("media_upload_part")
+}
+
+/// Who obtained a playback URL, changed retention or reprocessed. Append-only.
+model MediaAccessLog {
+  id         String     @id @default(uuid())
+  asset_id   String
+  asset      MediaAsset @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+  user_id    String?
+  /// url_issued | retention_changed | reprocess
+  action     String
+  variant    String?
+  detail     Json?
+  ip         String?
+  created_at DateTime   @default(now())
+
+  @@index([asset_id, created_at])
+  @@map("media_access_log")
+}
+
+/// Detections from the edge or manual reports. A detection is a suggested
+/// event to review, never an accusation.
+model SecurityEvent {
+  id                 String              @id @default(uuid())
+  farm_id            String
+  farm               Farm                @relation(fields: [farm_id], references: [id])
+  camera_id          String?
+  camera             Camera?             @relation(fields: [camera_id], references: [id])
+  media_asset_id     String?
+  media_asset        MediaAsset?         @relation(fields: [media_asset_id], references: [id])
+  event_type         SecurityEventType
+  confidence         Float?
+  observed_at        DateTime
+  received_at        DateTime            @default(now())
+  /// edge | manual
+  source             String
+  gateway_id         String?
+  /// Edge idempotency key, unique per camera
+  idempotency_key    String?
+  description        String?
+  review_status      SecurityEventStatus @default(suggested)
+  reviewed_by        String?
+  reviewed_at        DateTime?
+  resolution         String?
+  service_request_id String?
+  service_request    ServiceRequest?     @relation(fields: [service_request_id], references: [id])
+  created_by         String?
+  created_at         DateTime            @default(now())
+  updated_at         DateTime            @updatedAt
+
+  @@unique([camera_id, idempotency_key])
+  @@index([farm_id, review_status, observed_at])
+  @@map("security_event")
+}
+
+// ── Drone operations (§3) ───────────────────────────────────────────────────
+
+enum DroneAircraftStatus {
+  active
+  maintenance
+  retired
+}
+
+enum DronePilotStatus {
+  active
+  suspended
+  retired
+}
+
+/// Mission state machine (§20.3); transitions live in src/routes/drone/stateMachine.ts.
+enum DroneMissionStatus {
+  requested
+  technically_reviewed
+  quoted
+  deposit_paid
+  scheduled
+  pre_flight_approved
+  in_progress
+  media_uploaded
+  processing
+  reviewed
+  delivered
+  accepted
+  reflight_required
+  cancelled
+}
+
+enum DroneFindingStatus {
+  pending
+  approved
+  rejected
+}
+
+model DroneAircraft {
+  id                    String              @id @default(uuid())
+  serial                String              @unique
+  name                  String
+  manufacturer          String?
+  model                 String?
+  regulatory_identifier String?
+  firmware_version      String?
+  battery_ids           String[]
+  status                DroneAircraftStatus @default(active)
+  maintenance_due_at    DateTime?
+  notes                 String?
+  created_by            String
+  created_at            DateTime            @default(now())
+  updated_at            DateTime            @updatedAt
+  missions              DroneMission[]
+  flight_logs           DroneFlightLog[]
+
+  @@map("drone_aircraft")
+}
+
+model DronePilot {
+  id                          String           @id @default(uuid())
+  user_id                     String           @unique
+  user                        User             @relation("DronePilotUser", fields: [user_id], references: [id])
+  /// AES-256-GCM (MEDIA_CREDENTIALS_KEY); write-only, never returned
+  licence_reference_encrypted String?
+  licence_expires_at          DateTime?
+  qualification               String?
+  status                      DronePilotStatus @default(active)
+  notes                       String?
+  created_by                  String
+  created_at                  DateTime         @default(now())
+  updated_at                  DateTime         @updatedAt
+  missions                    DroneMission[]
+  flight_logs                 DroneFlightLog[]
+
+  @@map("drone_pilot")
+}
+
+model DroneMission {
+  id                    String                @id @default(uuid())
+  mission_number        String                @unique
+  farm_id               String
+  farm                  Farm                  @relation(fields: [farm_id], references: [id])
+  requested_by          String
+  /// survey | inspection | mapping | crop_health | irrigation | other
+  request_type          String
+  purpose               String
+  requested_outcome     String?
+  area_description      String?
+  /// GeoJSON Polygon / MultiPolygon
+  flight_boundary       Json?
+  planned_altitude_m    Float?
+  sensor_package        String?
+  expected_deliverables String?
+  technical_notes       String?
+  status                DroneMissionStatus    @default(requested)
+  /// Money in integer minor units (RWF has no minor unit: 1 = 1 RWF)
+  quote_amount_minor    Int?
+  deposit_minor         Int?
+  currency              String?
+  deposit_reference     String?
+  deposit_paid_at       DateTime?
+  pilot_id              String?
+  pilot                 DronePilot?           @relation(fields: [pilot_id], references: [id])
+  aircraft_id           String?
+  aircraft              DroneAircraft?        @relation(fields: [aircraft_id], references: [id])
+  scheduled_at          DateTime?
+  /// Farm owner consent to fly (POST /authorize): who recorded it and when
+  owner_consent_by      String?
+  owner_consent_at      DateTime?
+  owner_consent_note    String?
+  started_at            DateTime?
+  delivered_at          DateTime?
+  accepted_at           DateTime?
+  cancelled_at          DateTime?
+  cancel_reason         String?
+  reflight_reason       String?
+  created_at            DateTime              @default(now())
+  updated_at            DateTime              @updatedAt
+  events                DroneMissionEvent[]
+  preflight_checks      DronePreflightCheck[]
+  flight_logs           DroneFlightLog[]
+  findings              DroneFinding[]
+  media_assets          MediaAsset[]
+
+  @@index([farm_id, status])
+  @@index([status, scheduled_at])
+  @@map("drone_mission")
+}
+
+/// Every transition (from -> to) and every recorded action on a mission.
+model DroneMissionEvent {
+  id          String              @id @default(uuid())
+  mission_id  String
+  mission     DroneMission        @relation(fields: [mission_id], references: [id], onDelete: Cascade)
+  /// request | review | quote | deposit | schedule | authorize | preflight | start | flight_log | media_uploaded | processing | finding | finding_review | review_complete | deliver | accept | reflight | cancel
+  action      String
+  from_status DroneMissionStatus?
+  to_status   DroneMissionStatus
+  actor_id    String
+  note        String?
+  detail      Json?
+  created_at  DateTime            @default(now())
+
+  @@index([mission_id, created_at])
+  @@map("drone_mission_event")
+}
+
+/// Append-only: UPDATE is rejected by a trigger; no route edits or deletes.
+model DronePreflightCheck {
+  id                            String       @id @default(uuid())
+  mission_id                    String
+  mission                       DroneMission @relation(fields: [mission_id], references: [id], onDelete: Cascade)
+  pilot_id                      String?
+  owner_authorization_confirmed Boolean
+  privacy_check                 Boolean
+  airspace_check                Boolean
+  weather_ok                    Boolean
+  equipment_ok                  Boolean
+  battery_ids                   String[]
+  weather_snapshot              Json?
+  notes                         String?
+  /// All checks true and owner consent recorded
+  passed                        Boolean
+  checked_by                    String
+  created_at                    DateTime     @default(now())
+
+  @@index([mission_id, created_at])
+  @@map("drone_preflight_check")
+}
+
+/// Append-only: corrections are new rows with corrects_log_id. UPDATE is rejected by a trigger.
+model DroneFlightLog {
+  id                String          @id @default(uuid())
+  mission_id        String
+  mission           DroneMission    @relation(fields: [mission_id], references: [id], onDelete: Cascade)
+  aircraft_id       String
+  aircraft          DroneAircraft   @relation(fields: [aircraft_id], references: [id])
+  pilot_id          String
+  pilot             DronePilot      @relation(fields: [pilot_id], references: [id])
+  takeoff_at        DateTime
+  landing_at        DateTime?
+  takeoff_latitude  Float?
+  takeoff_longitude Float?
+  landing_latitude  Float?
+  landing_longitude Float?
+  /// GeoJSON LineString
+  flight_path       Json?
+  weather_snapshot  Json?
+  battery_ids       String[]
+  incident_notes    String?
+  notes             String?
+  corrects_log_id   String?         @unique
+  corrects          DroneFlightLog? @relation("FlightLogCorrection", fields: [corrects_log_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  corrected_by      DroneFlightLog? @relation("FlightLogCorrection")
+  correction_reason String?
+  recorded_by       String
+  created_at        DateTime        @default(now())
+
+  @@index([mission_id, created_at])
+  @@map("drone_flight_log")
+}
+
+/// Evidence, not a diagnosis. Approved findings may create a ServiceRequest.
+model DroneFinding {
+  id                 String             @id @default(uuid())
+  mission_id         String
+  mission            DroneMission       @relation(fields: [mission_id], references: [id], onDelete: Cascade)
+  media_asset_id     String?
+  media_asset        MediaAsset?        @relation(fields: [media_asset_id], references: [id])
+  /// pest | disease | water_stress | nutrient | damage | infrastructure | boundary | other
+  finding_type       String
+  description        String
+  confidence         Float?
+  model_version      String?
+  latitude           Float?
+  longitude          Float?
+  /// GeoJSON geometry of the area concerned
+  geometry           Json?
+  review_status      DroneFindingStatus @default(pending)
+  reviewed_by        String?
+  reviewed_at        DateTime?
+  review_note        String?
+  /// visit | repair | pest_case | observation | none
+  follow_up_type     String?
+  service_request_id String?
+  service_request    ServiceRequest?    @relation(fields: [service_request_id], references: [id])
+  created_by         String
+  created_at         DateTime           @default(now())
+  updated_at         DateTime           @updatedAt
+
+  @@index([mission_id, review_status])
+  @@map("drone_finding")
 }

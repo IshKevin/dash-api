@@ -14,6 +14,9 @@ import { ensureBucketReady, checkStorageHealth } from './config/storage';
 import { prisma } from './lib/prisma';
 import { startEscalationJob } from './jobs/escalationJob';
 import { startEngineEventsJob } from './jobs/engineEventsJob';
+import './jobs/mediaEvents'; // registers media.* engine event handlers
+import { startCameraOfflineJob } from './jobs/cameraOfflineJob';
+import { edgeError } from './middleware/gatewayAuth';
 import { resumeInterruptedImports } from './services/farmerImport';
 import logger from './config/logger';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
@@ -68,6 +71,11 @@ import facilitiesRoutes from './routes/facilities';
 import opportunitiesRoutes from './routes/opportunities';
 import membershipRoutes from './routes/membership';
 import iotRoutes from './routes/iot';
+import mediaRoutes from './routes/media';
+import edgeRoutes from './routes/edge';
+import { cameraRouter, nvrRouter } from './routes/cameras';
+import securityEventRoutes from './routes/securityEvents';
+import droneRoutes from './routes/drone';
 
 dotenv.config();
 
@@ -93,8 +101,19 @@ const limiter = rateLimit({
     message: 'Too many requests from this IP, please try again later',
     error: 'Rate limit exceeded',
   },
+  // Gateway uploads (8 MiB parts) and video Range requests are many small
+  // requests by design; they have their own limiter below.
+  skip: (req) => req.path.startsWith('/edge/') || req.path.startsWith('/media/stream/'),
 });
 app.use('/api', limiter);
+const mediaLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.RATE_LIMIT_MAX_REQUESTS * 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests', error: { code: 'RATE_LIMITED', message: 'Too many requests' } },
+});
+app.use(['/api/edge', '/api/media/stream'], mediaLimiter);
 
 // Much stricter limit on credential endpoints (brute force / SMS abuse).
 const authLimiter = rateLimit({
@@ -126,6 +145,23 @@ if (env.CORS_PUBLIC) {
   const origins = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
   app.use(cors({ origin: origins.length === 1 ? origins[0] : origins, credentials: true }));
 }
+
+// Edge API (gateway-signed): the signature covers the raw body, so it is
+// parsed raw here, before the global JSON parser (parts are raw bytes).
+const edgeRaw = express.raw({ type: () => true, limit: env.MEDIA_PART_SIZE * 2 });
+app.use(
+  '/api/edge',
+  (req: Request, res: Response, next: NextFunction) =>
+    edgeRaw(req, res, (err?: any) => {
+      if (err) {
+        const tooLarge = err.type === 'entity.too.large';
+        edgeError(res, tooLarge ? 413 : 400, tooLarge ? 'PART_TOO_LARGE' : 'BAD_REQUEST', tooLarge ? 'Body too large' : 'Could not read the request body');
+        return;
+      }
+      next();
+    }),
+  edgeRoutes
+);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -229,6 +265,11 @@ app.use('/api/opportunities', opportunitiesRoutes);
 app.use('/api/membership', membershipRoutes);
 app.use('/api/activation', activationRoutes);
 app.use('/api/iot', iotRoutes);
+app.use('/api/media', mediaRoutes);
+app.use('/api/cameras', cameraRouter);
+app.use('/api/nvrs', nvrRouter);
+app.use('/api/security-events', securityEventRoutes);
+app.use('/api/drone', droneRoutes);
 
 // Root endpoint
 app.get('/', (_req: Request, res: Response) => {
@@ -272,6 +313,8 @@ const startServer = async (): Promise<void> => {
     startEscalationJob();
     // Alerts raised by the data engine (sensor offline, low battery, ...) -> notifications.
     startEngineEventsJob();
+    // Cameras with no edge heartbeat -> offline (+ notification); abandoned uploads expire.
+    startCameraOfflineJob();
     // Farmer imports that were running when the server last stopped carry on.
     resumeInterruptedImports().catch((e) => logger.error(`Could not resume imports: ${e?.message}`));
 

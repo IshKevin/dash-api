@@ -308,7 +308,7 @@ router.put('/:id', authenticate, authorize('admin', 'agent', 'farmer'), validate
 router.delete('/:id', authenticate, authorize('admin'), validateIdParam, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const existing = await prisma.farm.findUnique({
     where: { id: req.params.id },
-    select: { id: true, _count: { select: { farm_visits: true, disease_cases: true, tree_records: true, harvest_lots: true, forecasts: true, surveys: true, iot_gateways: true, iot_devices: true } } },
+    select: { id: true, _count: { select: { farm_visits: true, disease_cases: true, tree_records: true, harvest_lots: true, forecasts: true, surveys: true, iot_gateways: true, iot_devices: true, iot_alert_rules: true } } },
   });
   if (!existing) { sendNotFound(res, 'Farm not found'); return; }
   const linked = Object.entries(existing._count).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k.replace(/_/g, ' ')}`);
