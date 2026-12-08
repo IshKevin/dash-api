@@ -614,6 +614,7 @@ model Farm {
   updated_at        DateTime   @updatedAt
 
   farmer           User              @relation(fields: [farmer_id], references: [id])
+  reports          Report[]
   latitude         Float?
   longitude        Float?
   archived_at      DateTime?
@@ -874,6 +875,7 @@ model StockHistory {
 
 model Report {
   id              String         @id @default(uuid())
+  farm_id         String?
   title           String
   description     String
   report_type     ReportType
@@ -893,9 +895,11 @@ model Report {
   updated_at      DateTime       @updatedAt
 
   agent User @relation("AgentReports", fields: [agent_id], references: [id])
+  farm  Farm? @relation(fields: [farm_id], references: [id], onDelete: SetNull)
 
   @@index([agent_id, status])
   @@index([farmer_id, status])
+  @@index([farm_id, status])
   @@index([report_type, priority])
   @@index([scheduled_date])
   @@index([created_at])
@@ -2322,6 +2326,7 @@ model FieldSyncMutation {
   entity_type    String
   operation      String
   payload        Json
+  server_record_id String?
   status         SyncMutationStatus @default(accepted)
   reason         String?
   server_revision BigInt           @default(0)

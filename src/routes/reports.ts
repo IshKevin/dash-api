@@ -25,7 +25,7 @@ const router = Router();
 
 const reportSelect = {
   id: true, title: true, description: true, report_type: true, status: true, priority: true,
-  agent_id: true, farmer_id: true, scheduled_date: true, completed_date: true, location: true,
+  agent_id: true, farmer_id: true, farm_id: true, scheduled_date: true, completed_date: true, location: true,
   attachments: true, findings: true, recommendations: true, notes: true, created_at: true, updated_at: true,
   agent: { select: { full_name: true, email: true } },
 };
@@ -58,6 +58,7 @@ router.get('/', authenticate, authorize('admin', 'agent'), validatePagination, a
 
   if (req.query.report_type) where.report_type = req.query.report_type;
   if (req.query.status) where.status = req.query.status;
+  if (req.query.farm_id) where.farm_id = req.query.farm_id;
   if (req.query.date_from || req.query.date_to) {
     where.scheduled_date = {};
     if (req.query.date_from) where.scheduled_date.gte = new Date(req.query.date_from as string);
@@ -101,7 +102,7 @@ router.get('/export', authenticate, authorize('admin', 'agent'), asyncHandler(as
     return;
   }
 
-  const headers = ['id', 'title', 'report_type', 'status', 'priority', 'agent_name', 'agent_email', 'farmer_id', 'scheduled_date', 'completed_date', 'findings', 'recommendations', 'created_at'];
+  const headers = ['id', 'title', 'report_type', 'status', 'priority', 'agent_name', 'agent_email', 'farmer_id', 'farm_id', 'scheduled_date', 'completed_date', 'findings', 'recommendations', 'created_at'];
   const rows = reports.map(r => [
     r.id,
     '"' + (r.title || '').replace(/"/g, '""') + '"',
@@ -111,6 +112,7 @@ router.get('/export', authenticate, authorize('admin', 'agent'), asyncHandler(as
     '"' + (r.agent?.full_name || '').replace(/"/g, '""') + '"',
     r.agent?.email || '',
     r.farmer_id || '',
+    r.farm_id || '',
     r.scheduled_date?.toISOString() || '',
     r.completed_date?.toISOString() || '',
     '"' + (r.findings || '').replace(/"/g, '""') + '"',
@@ -132,9 +134,20 @@ router.get('/:id', authenticate, authorize('admin', 'agent'), validateIdParam, a
 }));
 
 router.post('/', authenticate, authorize('admin', 'agent'), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { title, description, report_type, priority, farmer_id, scheduled_date, location, findings, recommendations, notes } = req.body;
+  const { title, description, report_type, priority, farmer_id, farm_id, scheduled_date, location, findings, recommendations, notes } = req.body;
   if (!title || !description || !report_type || !scheduled_date || !location) {
     sendError(res, 'title, description, report_type, scheduled_date, and location are required', 400); return;
+  }
+  const scheduledDate = new Date(scheduled_date);
+  if (!Number.isFinite(scheduledDate.getTime())) { sendError(res, 'scheduled_date must be a valid date', 400); return; }
+  let reportFarmerId = farmer_id || null;
+  if (farm_id) {
+    const farm = await prisma.farm.findUnique({ where: { id: String(farm_id) }, select: { id: true, farmer_id: true } });
+    if (!farm) { sendNotFound(res, 'Farm not found'); return; }
+    if (reportFarmerId && reportFarmerId !== farm.farmer_id) {
+      sendError(res, 'farmer_id does not own the selected farm', 400); return;
+    }
+    reportFarmerId = farm.farmer_id;
   }
 
   const agent_id = req.user?.role === 'agent' ? req.user.id : req.body.agent_id;
@@ -143,8 +156,8 @@ router.post('/', authenticate, authorize('admin', 'agent'), asyncHandler(async (
   const report = await prisma.report.create({
     data: {
       title, description, report_type, priority: (priority || 'medium') as any,
-      agent_id, farmer_id: farmer_id || null,
-      scheduled_date: new Date(scheduled_date), location,
+      agent_id, farmer_id: reportFarmerId, farm_id: farm_id || null,
+      scheduled_date: scheduledDate, location,
       attachments: [], findings: findings || null, recommendations: recommendations || null, notes: notes || null,
     },
     select: reportSelect,
@@ -153,13 +166,19 @@ router.post('/', authenticate, authorize('admin', 'agent'), asyncHandler(async (
 }));
 
 router.put('/:id', authenticate, authorize('admin', 'agent'), validateIdParam, asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const existing = await prisma.report.findUnique({ where: { id: req.params.id }, select: { agent_id: true } });
+  const existing = await prisma.report.findUnique({ where: { id: req.params.id }, select: { agent_id: true, farm_id: true } });
   if (!existing) { sendNotFound(res, 'Report not found'); return; }
   if (req.user?.role === 'agent' && existing.agent_id !== req.user.id) { sendError(res, 'Access denied', 403); return; }
 
   const body = req.body || {};
   const data: any = {};
   for (const k of REPORT_EDITABLE) if (body[k] !== undefined) data[k] = body[k];
+  if (existing.farm_id && data.farmer_id !== undefined) {
+    const farm = await prisma.farm.findUnique({ where: { id: existing.farm_id }, select: { farmer_id: true } });
+    if (!farm || data.farmer_id !== farm.farmer_id) {
+      sendError(res, 'A farm-linked report must remain assigned to that farm owner', 400); return;
+    }
+  }
   if (req.user?.role === 'admin' && body.agent_id) data.agent_id = body.agent_id;
   for (const k of ['scheduled_date', 'completed_date'] as const) {
     if (body[k] === undefined) continue;
