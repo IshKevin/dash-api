@@ -369,6 +369,10 @@ model User {
   role_grants                     RoleGrant[]           @relation("RoleGrantUser")
   institution_grants              InstitutionGrant[]    @relation("InstitutionGrantInstitution")
   field_sync_mutations            FieldSyncMutation[]   @relation("FieldSyncMutationUser")
+  operating_records_created       FarmWorkflowRecord[]   @relation("FarmWorkflowRecordCreator")
+  loan_payments_recorded          LoanPayment[]           @relation("LoanPaymentRecorder")
+  export_manifests_created        ExportManifest[]        @relation("ExportManifestCreator")
+  scheduled_reports_created       ScheduledReport[]        @relation("ScheduledReportCreator")
 
   @@index([role, status])
   @@index([created_at])
@@ -647,6 +651,10 @@ model Farm {
   boundary_revisions FarmBoundaryRevision[]
   field_sync_mutations FieldSyncMutation[] @relation("FieldSyncMutationFarm")
   field_sync_tombstones FieldSyncTombstone[] @relation("FieldSyncTombstoneFarm")
+  operating_records    FarmWorkflowRecord[]
+  loan_payments        LoanPayment[]
+  export_manifests     ExportManifest[]
+  scheduled_reports    ScheduledReport[]
 
   // Land parcel (Rwanda land registry). UPI = Unique Parcel Identifier,
   // e.g. 5/01/02/03/1234 (province/district/sector/cell/parcel).
@@ -2026,6 +2034,7 @@ model FarmJournal {
 
   farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
   lines JournalLine[]
+  loan_payment LoanPayment?
 
   @@unique([farm_id, reference])
   @@index([farm_id, journal_date])
@@ -2064,6 +2073,7 @@ model FarmLoan {
 
   farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
   schedules LoanRepayment[]
+  payments LoanPayment[]
 
   @@index([farm_id, status])
 }
@@ -2085,6 +2095,28 @@ model LoanRepayment {
 
   @@unique([loan_id, installment])
   @@index([due_at, status])
+}
+
+model LoanPayment {
+  id              String   @id @default(uuid())
+  farm_id         String
+  loan_id         String
+  amount_minor    Int
+  principal_minor Int
+  interest_minor  Int
+  payment_reference String
+  journal_id      String?  @unique
+  paid_at         DateTime @default(now())
+  recorded_by     String
+  created_at      DateTime @default(now())
+
+  farm    Farm     @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  loan    FarmLoan @relation(fields: [loan_id], references: [id], onDelete: Cascade)
+  recorder User    @relation("LoanPaymentRecorder", fields: [recorded_by], references: [id])
+  journal  FarmJournal? @relation(fields: [journal_id], references: [id], onDelete: SetNull)
+
+  @@unique([farm_id, payment_reference])
+  @@index([loan_id, paid_at])
 }
 
 // ── Agronomy evidence and recommendations ──────────────────────────────────
@@ -2173,6 +2205,69 @@ model AgronomyRecommendation {
   farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
 
   @@index([farm_id, status])
+}
+
+model FarmWorkflowRecord {
+  id          String   @id @default(uuid())
+  farm_id     String
+  kind        String
+  title       String
+  status      String   @default("open")
+  payload     Json     @default("{}")
+  due_at      DateTime?
+  closed_at   DateTime?
+  closed_by   String?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm    Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  creator User @relation("FarmWorkflowRecordCreator", fields: [created_by], references: [id])
+
+  @@index([farm_id, kind, status])
+  @@index([farm_id, due_at])
+}
+
+model ExportManifest {
+  id             String   @id @default(uuid())
+  export_id      String   @unique
+  farm_id        String?
+  created_by     String
+  object_key     String
+  format         String
+  checksum_sha256 String
+  size_bytes     Int
+  row_count      Int      @default(0)
+  status         String   @default("ready")
+  expires_at     DateTime
+  created_at     DateTime @default(now())
+
+  farm    Farm? @relation(fields: [farm_id], references: [id], onDelete: SetNull)
+  creator User  @relation("ExportManifestCreator", fields: [created_by], references: [id])
+
+  @@index([farm_id, created_at])
+  @@index([expires_at, status])
+}
+
+model ScheduledReport {
+  id           String   @id @default(uuid())
+  farm_id      String
+  created_by   String
+  report_type  String?
+  format       String   @default("csv")
+  recurrence   String   @default("once")
+  next_run_at  DateTime
+  active       Boolean  @default(true)
+  last_run_at  DateTime?
+  last_export_id String?
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  farm    Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  creator User @relation("ScheduledReportCreator", fields: [created_by], references: [id])
+
+  @@index([active, next_run_at])
+  @@index([farm_id, active])
 }
 
 model FarmZone {

@@ -16,6 +16,7 @@ import { startEscalationJob } from './jobs/escalationJob';
 import { startEngineEventsJob } from './jobs/engineEventsJob';
 import './jobs/mediaEvents'; // registers media.* engine event handlers
 import { startCameraOfflineJob } from './jobs/cameraOfflineJob';
+import { startOperatingJobs } from './jobs/operatingJobs';
 import { edgeError } from './middleware/gatewayAuth';
 import { resumeInterruptedImports } from './services/farmerImport';
 import logger from './config/logger';
@@ -317,6 +318,7 @@ const startServer = async (): Promise<void> => {
     startEngineEventsJob();
     // Cameras with no edge heartbeat -> offline (+ notification); abandoned uploads expire.
     startCameraOfflineJob();
+    startOperatingJobs();
     // Farmer imports that were running when the server last stopped carry on.
     resumeInterruptedImports().catch((e) => logger.error(`Could not resume imports: ${e?.message}`));
 
