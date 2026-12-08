@@ -103,6 +103,12 @@ describe('Drone operations: fleet, mission state machine, append-only logs', fun
     expect(s.status, JSON.stringify(s.body)).to.equal(200);
     expect(s.body.data.status).to.equal('scheduled');
     expect(s.body.data.pilot.full_name).to.be.a('string');
+    expect(s.body.data.pilot.email).to.be.a('string');
+    const asOwner = await request(app).get(`/api/drone/missions/${s.body.data.id}`).set(auth(owner.token));
+    expect(asOwner.status).to.equal(200);
+    expect(asOwner.body.data.pilot.full_name).to.be.a('string');
+    expect(asOwner.body.data.pilot.licence_valid).to.equal(true);
+    expect(asOwner.body.data.pilot).to.not.have.any.keys('email', 'phone', 'has_licence_reference', 'licence_expires_at', 'user_id');
   });
 
   it('requires owner consent and a passed pre-flight check before launch', async () => {

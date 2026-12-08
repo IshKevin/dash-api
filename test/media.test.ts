@@ -431,6 +431,7 @@ describe('Media plane: uploads, edge API, playback, cameras, security events', f
       expect(list.status).to.equal(200);
       expect(list.body.data.map((e: any) => e.id)).to.include(securityEventId);
       expect(list.body.data[0].label).to.equal('Suggested event');
+      expect((await request(app).get('/api/security-events?from=not-a-date').set(auth(owner.token))).status).to.equal(400);
       expect((await request(app).get('/api/security-events').set(auth(agent.token))).status).to.equal(403);
       expect((await request(app).get(`/api/security-events/${securityEventId}`).set(auth(agent.token))).status).to.equal(404);
       expect((await request(app).get(`/api/security-events/${securityEventId}`).set(auth(other.token))).status).to.equal(404);

@@ -89,7 +89,14 @@ async function missionNumber(): Promise<string> {
   return `DM-${d}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 }
 
-async function detail(id: string) {
+/** Pilot contact and licence details are for admins only; farmers and VBAs see the pilot's name and status. */
+function pilotForRole(pilot: Parameters<typeof presentPilot>[0], role: string) {
+  const full = presentPilot(pilot);
+  if (role === 'admin') return full;
+  return { id: full.id, full_name: full.full_name, status: full.status, qualification: full.qualification ?? null, licence_valid: full.licence_valid };
+}
+
+async function detail(id: string, role: string) {
   const m = await prisma.droneMission.findUniqueOrThrow({
     where: { id },
     include: {
@@ -119,7 +126,7 @@ async function detail(id: string) {
   return {
     ...rest,
     farm_name: farm.farmName,
-    pilot: pilot ? presentPilot(pilot) : null,
+    pilot: pilot ? pilotForRole(pilot, role) : null,
     aircraft,
     flight_logs: flight_logs.map(({ corrected_by, ...l }) => ({ ...l, superseded_by_id: corrected_by?.id ?? null, is_current: !corrected_by })),
     allowed_transitions: TRANSITIONS[m.status],
@@ -178,7 +185,7 @@ router.post('/missions', authenticate, readers, wrap(async (req, res) => {
     title: `Drone mission requested — ${farm.farmName}`,
     message: `${mission!.mission_number}: ${b.request_type} for ${farm.farmName}. Technical review needed.`,
   }, { owner: false });
-  sendCreated(res, await detail(mission!.id), 'Mission requested');
+  sendCreated(res, await detail(mission!.id, req.user!.role), 'Mission requested');
 }));
 
 /** GET /api/drone/missions?farm_id&status&page&limit */
@@ -205,7 +212,7 @@ router.get('/missions', authenticate, readers, wrap(async (req, res) => {
 router.get('/missions/:id', authenticate, readers, wrap(async (req, res) => {
   const m = await visibleMission(req, req.params.id);
   if (!m) { sendNotFound(res, 'Mission not found'); return; }
-  sendSuccess(res, await detail(m.id));
+  sendSuccess(res, await detail(m.id, req.user!.role));
 }));
 
 // ── Transitions ─────────────────────────────────────────────────────────────
@@ -229,7 +236,7 @@ function action(
       if (errors.length) { invalid = true; throw new Error('__validation__'); }
     }).catch((e) => { if (!(invalid && e?.message === '__validation__')) throw e; });
     if (invalid) { sendValidationError(res, errors); return; }
-    sendSuccess(res, await detail(m.id), (message as string | undefined) ?? 'Mission updated', opts.status ?? 200);
+    sendSuccess(res, await detail(m.id, req.user!.role), (message as string | undefined) ?? 'Mission updated', opts.status ?? 200);
   })];
 }
 

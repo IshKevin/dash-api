@@ -61,6 +61,9 @@ router.get('/', authenticate, ownerOrAdmin, asyncHandler(async (req: Authenticat
   if (q.farm_id) where.farm_id = q.farm_id;
   if (q.camera_id) where.camera_id = q.camera_id;
   if (q.event_type) where.event_type = q.event_type as any;
+  for (const f of ['from', 'to'] as const) {
+    if (q[f] && Number.isNaN(new Date(q[f]!).getTime())) { sendValidationError(res, [{ field: f, message: `${f} must be an ISO date` }]); return; }
+  }
   if (q.from || q.to) where.observed_at = { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) };
   if (req.user!.role === 'farmer') where.farm = { farmer_id: req.user!.id };
   const page = Math.max(1, parseInt(q.page ?? '1', 10) || 1);
