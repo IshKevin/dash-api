@@ -34,14 +34,19 @@ name: avocado-backend
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgis/postgis:16-3.4
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-dashuser}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dashpass}
       POSTGRES_DB: ${POSTGRES_DB:-dashboard_avocado}
+      ENGINE_INGEST_DB_ROLE: ${ENGINE_INGEST_DB_ROLE:-pwallet_ingest}
+      ENGINE_INGEST_DB_PASSWORD: ${ENGINE_INGEST_DB_PASSWORD:-}
+      ENGINE_WORKER_DB_ROLE: ${ENGINE_WORKER_DB_ROLE:-pwallet_worker}
+      ENGINE_WORKER_DB_PASSWORD: ${ENGINE_WORKER_DB_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/least-privilege.sh:/docker-entrypoint-initdb.d/30-least-privilege.sh:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
       interval: 10s

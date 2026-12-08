@@ -200,6 +200,33 @@ router.post('/loans', authenticate, authorize('admin', 'agent', 'farmer'), wrap(
   sendCreated(res, loan, 'Loan created');
 }));
 
+router.get('/finance/:farmId/accounts', authenticate, authorize('admin', 'agent', 'farmer'), wrap(async (req, res) => {
+  if (!(await mayWriteFarm(req, req.params.farmId))) { sendError(res, 'Access denied', 403); return; }
+  sendSuccess(res, await prisma.ledgerAccount.findMany({ where: { farm_id: req.params.farmId, active: true }, orderBy: { code: 'asc' } }));
+}));
+
+router.post('/finance/:farmId/accounts', authenticate, authorize('admin', 'agent', 'farmer'), wrap(async (req, res) => {
+  const farmId = req.params.farmId;
+  if (!(await mayWriteFarm(req, farmId))) { sendError(res, 'Access denied', 403); return; }
+  if (!req.body?.code || !req.body?.name || !req.body?.type) { sendError(res, 'code, name and type are required', 400); return; }
+  const account = await prisma.ledgerAccount.create({
+    data: { farm_id: farmId, code: String(req.body.code), name: String(req.body.name), type: req.body.type, currency: req.body.currency || 'RWF' },
+  });
+  sendCreated(res, account, 'Ledger account created');
+}));
+
+router.get('/finance/:farmId/journals', authenticate, authorize('admin', 'agent', 'farmer'), wrap(async (req, res) => {
+  const farmId = req.params.farmId;
+  if (!(await mayWriteFarm(req, farmId))) { sendError(res, 'Access denied', 403); return; }
+  sendSuccess(res, await prisma.farmJournal.findMany({ where: { farm_id: farmId }, include: { lines: true }, orderBy: { journal_date: 'desc' } }));
+}));
+
+router.get('/finance/:farmId/loans', authenticate, authorize('admin', 'agent', 'farmer'), wrap(async (req, res) => {
+  const farmId = req.params.farmId;
+  if (!(await mayWriteFarm(req, farmId))) { sendError(res, 'Access denied', 403); return; }
+  sendSuccess(res, await prisma.farmLoan.findMany({ where: { farm_id: farmId }, include: { schedules: true }, orderBy: { created_at: 'desc' } }));
+}));
+
 router.post('/ph-rounds', authenticate, authorize('admin', 'agent', 'farmer'), wrap(async (req, res) => {
   const { farm_id, round_number, sites } = req.body ?? {};
   if (!farm_id || !round_number || !Array.isArray(sites)) { sendError(res, 'farm_id, round_number and sites are required', 400); return; }
@@ -272,10 +299,18 @@ router.post('/drone/:missionId/process', authenticate, authorize('admin', 'agent
   const mission = await prisma.droneMission.findUnique({ where: { id: req.params.missionId }, include: { farm: true } });
   if (!mission) { sendNotFound(res, 'Drone mission not found'); return; }
   if (!(await mayWriteFarm(req, mission.farm_id))) { sendError(res, 'Access denied', 403); return; }
-  const kind = req.body?.kind === 'orthomosaic' ? 'orthomosaic' : 'contact_sheet';
-  const jobType = kind === 'orthomosaic' ? 'drone.orthomosaic' : 'drone.contact_sheet';
+  const kind = req.body?.kind === 'georeferenced_mosaic'
+    ? 'georeferenced_mosaic'
+    : req.body?.kind === 'orthomosaic'
+      ? 'orthomosaic'
+      : 'contact_sheet';
+  const jobType = kind === 'georeferenced_mosaic'
+    ? 'drone.georeferenced_mosaic'
+    : kind === 'orthomosaic'
+      ? 'drone.orthomosaic'
+      : 'drone.contact_sheet';
   const idempotency = `drone:${mission.id}:${kind}`;
-  const payload = JSON.stringify({ mission_id: mission.id });
+  const payload = JSON.stringify({ mission_id: mission.id, bounds: req.body?.bounds || null });
   await prisma.$executeRaw`
     INSERT INTO processing.job (queue, job_type, idempotency_key, farm_id, payload_json)
     VALUES ('drone', ${jobType}, ${idempotency}, ${mission.farm_id}, ${payload}::jsonb)
@@ -412,7 +447,9 @@ router.get('/sync/:farmId/pull', authenticate, authorize('admin', 'agent', 'farm
     prisma.workPlan.findMany({ where: { farm_id: farmId }, include: { assignments: true }, orderBy: { updated_at: 'asc' } }),
     prisma.workerAttendance.findMany({ where: { farm_id: farmId }, orderBy: { updated_at: 'asc' } }),
   ]);
-  const nextCursor = mutations.at(-1)?.server_revision ?? tombstones.at(-1)?.server_revision ?? BigInt(Date.now());
+  const nextMutationRevision = mutations.length ? mutations[mutations.length - 1].server_revision : null;
+  const nextTombstoneRevision = tombstones.length ? tombstones[tombstones.length - 1].server_revision : null;
+  const nextCursor = nextMutationRevision ?? nextTombstoneRevision ?? BigInt(Date.now());
   sendSuccess(res, {
     server_time: new Date().toISOString(),
     cursor: nextCursor.toString(),
