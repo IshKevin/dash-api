@@ -10,7 +10,7 @@ export interface JWTPayload {
 }
 
 // User Role Enum
-export type UserRole = 'admin' | 'agent' | 'farmer' | 'shop_manager';
+export type UserRole = 'admin' | 'agent' | 'farmer' | 'shop_manager' | 'institution' | 'manager' | 'worker' | 'supervisor' | 'agronomist' | 'finance' | 'iot_engineer' | 'drone_pilot' | 'dispatcher' | 'support';
 
 // User Status Enum
 export type UserStatus = 'active' | 'inactive';

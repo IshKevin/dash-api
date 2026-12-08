@@ -14,6 +14,16 @@ enum UserRole {
   agent
   farmer
   shop_manager
+  institution
+  manager
+  worker
+  supervisor
+  agronomist
+  finance
+  iot_engineer
+  drone_pilot
+  dispatcher
+  support
 }
 
 enum UserStatus {
@@ -356,6 +366,9 @@ model User {
   opportunity_interests           OpportunityInterest[] @relation("OpportunityInterestFarmer")
   service_requests_made_on_behalf ServiceRequest[]      @relation("RequestsMadeOnBehalf")
   drone_pilot                     DronePilot?           @relation("DronePilotUser")
+  role_grants                     RoleGrant[]           @relation("RoleGrantUser")
+  institution_grants              InstitutionGrant[]    @relation("InstitutionGrantInstitution")
+  field_sync_mutations            FieldSyncMutation[]   @relation("FieldSyncMutationUser")
 
   @@index([role, status])
   @@index([created_at])
@@ -618,6 +631,22 @@ model Farm {
   media_assets     MediaAsset[]
   security_events  SecurityEvent[]
   drone_missions   DroneMission[]
+  role_grants      RoleGrant[]       @relation("RoleGrantFarm")
+  entitlements     FeatureEntitlement[]
+  institution_grants InstitutionGrant[] @relation("InstitutionGrantFarm")
+  workers          Worker[]
+  departments      Department[]
+  worker_attendances WorkerAttendance[]
+  work_plans       WorkPlan[]
+  ledger_accounts  LedgerAccount[]
+  farm_journals    FarmJournal[]
+  farm_loans       FarmLoan[]
+  ph_rounds        PhRound[]
+  agronomy_recommendations AgronomyRecommendation[]
+  farm_zones       FarmZone[]
+  boundary_revisions FarmBoundaryRevision[]
+  field_sync_mutations FieldSyncMutation[] @relation("FieldSyncMutationFarm")
+  field_sync_tombstones FieldSyncTombstone[] @relation("FieldSyncTombstoneFarm")
 
   // Land parcel (Rwanda land registry). UPI = Unique Parcel Identifier,
   // e.g. 5/01/02/03/1234 (province/district/sector/cell/parcel).
@@ -1720,6 +1749,510 @@ model OpportunityInterest {
 
   @@unique([opportunity_id, farmer_id])
   @@index([farmer_id])
+}
+
+// ── Scoped role grants and entitlements ─────────────────────────────────────
+
+enum FarmRole {
+  owner
+  manager
+  worker
+  supervisor
+  vba
+  agronomist
+  finance
+  iot_engineer
+  drone_pilot
+  dispatcher
+  support
+  institution
+}
+
+enum GrantStatus {
+  active
+  suspended
+  revoked
+  expired
+}
+
+enum EntitlementKey {
+  software_only
+  iot
+  cameras
+  drone
+  agronomy
+  finance
+  institution
+  offline_sync
+  reports
+  workforce
+}
+
+enum InstitutionGrantStatus {
+  draft
+  active
+  revoked
+  expired
+}
+
+model RoleGrant {
+  id         String     @id @default(uuid())
+  user_id    String
+  farm_id    String?
+  role       FarmRole
+  status     GrantStatus @default(active)
+  granted_by String
+  expires_at DateTime?
+  revoked_at DateTime?
+  revoked_by String?
+  revoke_reason String?
+  created_at DateTime   @default(now())
+  updated_at DateTime   @updatedAt
+
+  user  User  @relation("RoleGrantUser", fields: [user_id], references: [id], onDelete: Cascade)
+  farm  Farm? @relation("RoleGrantFarm", fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, farm_id, role])
+  @@index([farm_id, role, status])
+  @@index([user_id, status])
+}
+
+model FeatureEntitlement {
+  id         String             @id @default(uuid())
+  farm_id    String
+  feature    EntitlementKey
+  status     GrantStatus        @default(active)
+  granted_by String
+  expires_at DateTime?
+  created_at DateTime          @default(now())
+  updated_at DateTime          @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([farm_id, feature])
+  @@index([feature, status])
+}
+
+model InstitutionGrant {
+  id             String                  @id @default(uuid())
+  institution_id String
+  farm_id        String
+  purpose        String
+  fields         String[]
+  status         InstitutionGrantStatus  @default(draft)
+  expires_at     DateTime?
+  approved_by    String
+  revoked_at     DateTime?
+  revoked_by     String?
+  revoke_reason  String?
+  created_at     DateTime                @default(now())
+  updated_at     DateTime                @updatedAt
+
+  institution User @relation("InstitutionGrantInstitution", fields: [institution_id], references: [id], onDelete: Cascade)
+  farm        Farm @relation("InstitutionGrantFarm", fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@index([institution_id, status])
+  @@index([farm_id, status])
+}
+
+// ── Workforce and work plans ────────────────────────────────────────────────
+
+enum EmploymentStatus {
+  active
+  suspended
+  ended
+}
+
+enum AttendanceStatus {
+  checked_in
+  checked_out
+  approved
+  rejected
+  missing
+}
+
+model Worker {
+  id          String   @id @default(uuid())
+  farm_id     String
+  full_name   String
+  phone       String?
+  national_id_encrypted String?
+  status      EmploymentStatus @default(active)
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm        Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  attendances WorkerAttendance[]
+  work_assignments WorkAssignment[]
+
+  @@unique([farm_id, phone])
+  @@index([farm_id, status])
+}
+
+model Department {
+  id         String @id @default(uuid())
+  farm_id    String
+  name       String
+  cost_center String?
+  manager_id String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  work_plans WorkPlan[]
+
+  @@unique([farm_id, name])
+  @@index([farm_id])
+}
+
+model WorkerAttendance {
+  id          String           @id @default(uuid())
+  worker_id   String
+  farm_id     String
+  department_id String?
+  status      AttendanceStatus @default(checked_in)
+  checked_in_at DateTime
+  checked_out_at DateTime?
+  quantity    Float?
+  unit        String?
+  approved_by String?
+  approved_at DateTime?
+  notes       String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  worker Worker @relation(fields: [worker_id], references: [id], onDelete: Cascade)
+  farm   Farm   @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@index([farm_id, checked_in_at])
+  @@index([worker_id, checked_in_at])
+}
+
+model WorkPlan {
+  id          String   @id @default(uuid())
+  farm_id     String
+  department_id String?
+  title       String
+  planned_for DateTime
+  status      String   @default("planned")
+  notes       String?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm       Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [department_id], references: [id], onDelete: SetNull)
+  assignments WorkAssignment[]
+
+  @@index([farm_id, planned_for])
+}
+
+model WorkAssignment {
+  id          String   @id @default(uuid())
+  work_plan_id String
+  worker_id   String
+  task        String
+  quantity_target Float?
+  unit        String?
+  quantity_done Float?
+  status      String @default("assigned")
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  work_plan WorkPlan @relation(fields: [work_plan_id], references: [id], onDelete: Cascade)
+  worker    Worker   @relation(fields: [worker_id], references: [id], onDelete: Cascade)
+
+  @@unique([work_plan_id, worker_id])
+}
+
+// ── Farm ledger and loan scheduling ─────────────────────────────────────────
+
+enum LedgerAccountType {
+  asset
+  liability
+  income
+  expense
+  equity
+}
+
+enum JournalStatus {
+  draft
+  posted
+  reversed
+}
+
+enum LoanStatus {
+  proposed
+  active
+  settled
+  defaulted
+  cancelled
+}
+
+model LedgerAccount {
+  id          String @id @default(uuid())
+  farm_id     String
+  code        String
+  name        String
+  type        LedgerAccountType
+  currency    String @default("RWF")
+  active      Boolean @default(true)
+  created_at  DateTime @default(now())
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  journal_lines JournalLine[]
+
+  @@unique([farm_id, code])
+  @@index([farm_id, type])
+}
+
+model FarmJournal {
+  id          String @id @default(uuid())
+  farm_id     String
+  reference   String
+  description String
+  status      JournalStatus @default(draft)
+  currency    String @default("RWF")
+  journal_date DateTime
+  posted_at   DateTime?
+  posted_by   String?
+  reversed_at DateTime?
+  reversed_by String?
+  reversed_reason String?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  lines JournalLine[]
+
+  @@unique([farm_id, reference])
+  @@index([farm_id, journal_date])
+}
+
+model JournalLine {
+  id          String @id @default(uuid())
+  journal_id  String
+  account_id  String
+  debit_minor Int @default(0)
+  credit_minor Int @default(0)
+  memo        String?
+  created_at  DateTime @default(now())
+
+  journal FarmJournal @relation(fields: [journal_id], references: [id], onDelete: Cascade)
+  account LedgerAccount @relation(fields: [account_id], references: [id], onDelete: Restrict)
+
+  @@index([journal_id])
+  @@index([account_id])
+}
+
+model FarmLoan {
+  id          String @id @default(uuid())
+  farm_id     String
+  lender      String
+  principal_minor Int
+  currency    String @default("RWF")
+  annual_rate_bps Int @default(0)
+  disbursed_at DateTime?
+  first_due_at DateTime?
+  status      LoanStatus @default(proposed)
+  notes       String?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  schedules LoanRepayment[]
+
+  @@index([farm_id, status])
+}
+
+model LoanRepayment {
+  id          String @id @default(uuid())
+  loan_id     String
+  installment Int
+  due_at      DateTime
+  principal_minor Int
+  interest_minor Int
+  paid_minor Int @default(0)
+  paid_at     DateTime?
+  status      String @default("scheduled")
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  loan FarmLoan @relation(fields: [loan_id], references: [id], onDelete: Cascade)
+
+  @@unique([loan_id, installment])
+  @@index([due_at, status])
+}
+
+// ── Agronomy evidence and recommendations ──────────────────────────────────
+
+enum PhRoundStatus {
+  draft
+  in_progress
+  completed
+  rejected
+}
+
+enum RecommendationStatus {
+  proposed
+  approved
+  rejected
+  superseded
+}
+
+model PhRound {
+  id          String @id @default(uuid())
+  farm_id     String
+  round_number String
+  status      PhRoundStatus @default(draft)
+  started_at  DateTime?
+  completed_at DateTime?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+  sites PhSite[]
+
+  @@unique([farm_id, round_number])
+  @@index([farm_id, status])
+}
+
+model PhSite {
+  id          String @id @default(uuid())
+  round_id    String
+  site_number Int
+  latitude    Float?
+  longitude   Float?
+  geometry    Json?
+  created_at  DateTime @default(now())
+
+  round PhRound @relation(fields: [round_id], references: [id], onDelete: Cascade)
+  samples PhSample[]
+
+  @@unique([round_id, site_number])
+}
+
+model PhSample {
+  id          String @id @default(uuid())
+  site_id     String
+  ph_value    Float
+  observed_at DateTime
+  received_at DateTime @default(now())
+  instrument  String?
+  calibration_id String?
+  quality_status String @default("pending")
+  evidence_asset_id String?
+  recorded_by String
+  created_at  DateTime @default(now())
+
+  site PhSite @relation(fields: [site_id], references: [id], onDelete: Cascade)
+
+  @@index([site_id, observed_at])
+}
+
+model AgronomyRecommendation {
+  id          String @id @default(uuid())
+  farm_id     String
+  finding_id  String?
+  title       String
+  recommendation String
+  rule_version String
+  evidence_event_ids String[]
+  status      RecommendationStatus @default(proposed)
+  decided_by  String?
+  decided_at  DateTime?
+  decision_note String?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@index([farm_id, status])
+}
+
+model FarmZone {
+  id          String @id @default(uuid())
+  farm_id     String
+  name        String
+  zone_type   String @default("crop_block")
+  crop_type   String?
+  planting_date DateTime?
+  geometry    Json
+  verified_at DateTime?
+  created_by  String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([farm_id, name])
+  @@index([farm_id, zone_type])
+}
+
+model FarmBoundaryRevision {
+  id          String @id @default(uuid())
+  farm_id     String
+  revision    Int
+  geometry    Json
+  source      String
+  verification_status String @default("pending")
+  verified_by String?
+  verified_at DateTime?
+  created_by  String
+  created_at  DateTime @default(now())
+
+  farm Farm @relation(fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([farm_id, revision])
+  @@index([farm_id, created_at])
+}
+
+enum SyncMutationStatus {
+  accepted
+  duplicate
+  rejected
+  quarantined
+}
+
+model FieldSyncMutation {
+  id             String            @id @default(uuid())
+  user_id        String
+  farm_id        String
+  mutation_id    String
+  entity_type    String
+  operation      String
+  payload        Json
+  status         SyncMutationStatus @default(accepted)
+  reason         String?
+  server_revision BigInt           @default(0)
+  created_at     DateTime          @default(now())
+  updated_at     DateTime          @updatedAt
+
+  user User @relation("FieldSyncMutationUser", fields: [user_id], references: [id], onDelete: Cascade)
+  farm Farm @relation("FieldSyncMutationFarm", fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, mutation_id])
+  @@index([farm_id, server_revision])
+  @@index([user_id, created_at])
+}
+
+model FieldSyncTombstone {
+  id             String   @id @default(uuid())
+  farm_id        String
+  entity_type    String
+  entity_id      String
+  server_revision BigInt
+  deleted_at     DateTime @default(now())
+
+  farm Farm @relation("FieldSyncTombstoneFarm", fields: [farm_id], references: [id], onDelete: Cascade)
+
+  @@unique([farm_id, entity_type, entity_id])
+  @@index([farm_id, server_revision])
 }
 
 // ── Smart Farm IoT registry ────────────────────────────────────────────────

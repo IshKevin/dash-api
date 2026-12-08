@@ -76,6 +76,7 @@ import edgeRoutes from './routes/edge';
 import { cameraRouter, nvrRouter } from './routes/cameras';
 import securityEventRoutes from './routes/securityEvents';
 import droneRoutes from './routes/drone';
+import operatingRoutes from './routes/operating';
 
 dotenv.config();
 
@@ -270,6 +271,7 @@ app.use('/api/cameras', cameraRouter);
 app.use('/api/nvrs', nvrRouter);
 app.use('/api/security-events', securityEventRoutes);
 app.use('/api/drone', droneRoutes);
+app.use('/api/operating', operatingRoutes);
 
 // Root endpoint
 app.get('/', (_req: Request, res: Response) => {
